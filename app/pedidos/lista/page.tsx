@@ -62,8 +62,25 @@ type Detalle = {
 type Producto = { id: string; nombre?: string | null };
 
 const ESTADOS = ["Pendiente", "Producción", "Empaquetado", "En Ruta", "Entregado"];
+const ETAPAS_PIPELINE = [...ESTADOS, "Cancelado"];
+const ETAPA_TONO: Record<string, string> = {
+  Pendiente: "border-amber-200 bg-amber-50 text-amber-900",
+  Producción: "border-blue-200 bg-blue-50 text-blue-900",
+  Empaquetado: "border-violet-200 bg-violet-50 text-violet-900",
+  "En Ruta": "border-sky-200 bg-sky-50 text-sky-900",
+  Entregado: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  Cancelado: "border-slate-200 bg-slate-100 text-slate-700",
+};
 const PAGOS = ["Pendiente", "Pagado"];
 const esAnulado = (estado?: string | null) => ["cancelado", "anulado"].includes((estado || "").trim().toLowerCase());
+const etapaPipeline = (estado?: string | null) => esAnulado(estado) ? "Cancelado" : estado || "Sin estado";
+
+function ProgresoPipeline({ estado }: { estado?: string | null }) {
+  const indice = ESTADOS.indexOf(etapaPipeline(estado));
+  return <div className="mt-2 flex gap-1" aria-label={`Etapa del pipeline: ${etapaPipeline(estado)}`}>
+    {ESTADOS.map((paso, posicion) => <span key={paso} title={paso} className={`h-1.5 flex-1 rounded-full ${indice >= posicion ? "bg-orange-500" : "bg-slate-200"}`} />)}
+  </div>;
+}
 
 function formatDate(value?: string | null) {
   if (!value) return "Sin fecha";
@@ -95,6 +112,35 @@ function statusClass(status?: string | null) {
   return classes[status || ""] || "bg-slate-100 text-slate-600 ring-slate-200";
 }
 
+function PipelineBoard({ pedidos, detallesPorPedido, productosPorId }: {
+  pedidos: Pedido[];
+  detallesPorPedido: Map<string, Detalle[]>;
+  productosPorId: Map<string, string>;
+}) {
+  return <div className="overflow-x-auto" aria-label="Pipeline completo de pedidos">
+    <div className="flex min-w-max gap-3 p-4">
+      {ETAPAS_PIPELINE.map((etapa) => {
+        const enEtapa = pedidos.filter((pedido) => etapaPipeline(pedido.estado) === etapa);
+        return <section key={etapa} aria-label={`${etapa}: ${enEtapa.length} pedidos`} className="w-[290px] shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+          <div className={`flex items-center justify-between border-b px-4 py-3 ${ETAPA_TONO[etapa]}`}><h3 className="font-black">{etapa}</h3><span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-black">{enEtapa.length}</span></div>
+          <div className="max-h-[65vh] space-y-3 overflow-y-auto p-3">
+            {enEtapa.map((pedido) => {
+              const items = detallesPorPedido.get(pedido.id) || [];
+              return <article key={pedido.id} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="font-mono text-[11px] font-bold text-orange-700">{pedido.codigo || "SIN CÓDIGO"}</p><h4 className="mt-1 truncate text-sm font-black text-slate-950">{pedido.cliente || "Cliente sin nombre"}</h4></div><Link href={`/pedidos/${pedido.id}`} className="shrink-0 text-xs font-bold text-orange-700 underline">Ver</Link></div>
+                <p className="mt-2 text-xs text-slate-600">Entrega: {formatDate(pedido.fecha_entrega)}</p>
+                <p className="mt-2 line-clamp-2 text-xs text-slate-700">{items.length ? items.map((item) => `${item.cantidad || 0}× ${productosPorId.get(item.producto_id || "") || "Producto"}`).join(" · ") : "Sin productos registrados"}</p>
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-xs"><span className={pedido.pago_estado === "Pagado" ? "font-bold text-emerald-700" : "font-bold text-rose-700"}>{pedido.pago_estado || "Pago pendiente"}</span><span className="font-black text-slate-900">{formatMoney(pedido.total)}</span></div>
+              </article>;
+            })}
+            {!enEtapa.length && <p className="py-8 text-center text-xs text-slate-500">Sin pedidos con estos filtros</p>}
+          </div>
+        </section>;
+      })}
+    </div>
+  </div>;
+}
+
 export default function ListaPedidosPage() {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [detalles, setDetalles] = useState<Detalle[]>([]);
@@ -110,7 +156,7 @@ export default function ListaPedidosPage() {
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [sinFechaEntrega, setSinFechaEntrega] = useState(false);
-  const [vista, setVista] = useState<"tarjetas" | "tabla">("tarjetas");
+  const [vista, setVista] = useState<"tarjetas" | "tabla" | "pipeline">("tarjetas");
   const [eliminandoId, setEliminandoId] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState("");
@@ -163,7 +209,7 @@ export default function ListaPedidosPage() {
       const coincideTexto = !texto || [pedido.codigo, pedido.cliente, pedido.telefono, pedido.direccion, pedido.departamento_entrega, pedido.municipio_entrega, pedido.zona_entrega]
         .some((valor) => valor?.toLowerCase().includes(texto)) || items.some((item) => productosPorId.get(item.producto_id || "")?.toLowerCase().includes(texto));
       const coincideProducto = productoFiltro === "Todos" || items.some((item) => item.producto_id === productoFiltro);
-      const coincideEstado = estado === "Todos" || pedido.estado === estado;
+      const coincideEstado = estado === "Todos" || etapaPipeline(pedido.estado) === estado;
       const coincidePago = pago === "Todos" || pedido.pago_estado === pago;
       const coincideVendedor = vendedor === "Todos" || pedido.vendedor === vendedor;
       const coincideEnvio = envio === "Todos" || (envio === "Con envío" ? pedido.requiere_envio : !pedido.requiere_envio);
@@ -173,6 +219,8 @@ export default function ListaPedidosPage() {
       return coincideTexto && coincideProducto && coincideEstado && coincidePago && coincideVendedor && coincideEnvio && coincideTipoEntrega && coincideFecha;
     });
   }, [pedidos, detallesPorPedido, productosPorId, busqueda, productoFiltro, estado, pago, vendedor, envio, tipoEntrega, desde, hasta, sinFechaEntrega]);
+  const pedidosPipeline = useMemo(() => [...pedidosFiltrados].sort((a, b) =>
+    (a.fecha_entrega || "9999-12-31").localeCompare(b.fecha_entrega || "9999-12-31") || (a.codigo || "").localeCompare(b.codigo || "")), [pedidosFiltrados]);
 
   const resumen = useMemo(() => {
     const pedidosValidos = pedidosFiltrados.filter((pedido) => !esAnulado(pedido.estado));
@@ -202,6 +250,14 @@ export default function ListaPedidosPage() {
     const [anio, mes] = fechaHoyGuatemala().split("-").map(Number);
     setDesde(`${anio}-${String(mes).padStart(2, "0")}-01`);
     setHasta(`${anio}-${String(mes).padStart(2, "0")}-${String(new Date(anio, mes, 0).getDate()).padStart(2, "0")}`);
+    setSinFechaEntrega(false);
+  };
+  const filtrarMesAnterior = () => {
+    const [anio, mes] = fechaHoyGuatemala().split("-").map(Number);
+    const anterior = new Date(Date.UTC(anio, mes - 2, 1));
+    const anioAnterior = anterior.getUTCFullYear(); const mesAnterior = anterior.getUTCMonth() + 1;
+    setDesde(`${anioAnterior}-${String(mesAnterior).padStart(2, "0")}-01`);
+    setHasta(`${anioAnterior}-${String(mesAnterior).padStart(2, "0")}-${String(new Date(Date.UTC(anioAnterior, mesAnterior, 0)).getUTCDate()).padStart(2, "0")}`);
     setSinFechaEntrega(false);
   };
 
@@ -304,13 +360,14 @@ export default function ListaPedidosPage() {
               <button onClick={() => filtrarPeriodo(6)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">7 días</button>
               <button onClick={() => filtrarPeriodo(29)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">30 días</button>
               <button onClick={filtrarMesActual} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">Este mes</button>
+              <button onClick={filtrarMesAnterior} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">Mes anterior</button>
               <button onClick={() => { setSinFechaEntrega((actual) => !actual); setDesde(""); setHasta(""); }} aria-pressed={sinFechaEntrega} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${sinFechaEntrega ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600 hover:border-orange-300 hover:text-orange-700"}`}>Sin fecha de entrega</button>
               {hayFiltros && <button onClick={limpiarFiltros} className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-200"><X className="h-3.5 w-3.5" /> Limpiar</button>}
             </div>
           </div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             <label className="relative xl:col-span-2"><Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" /><input value={busqueda} onChange={(event) => setBusqueda(event.target.value)} placeholder="Buscar cliente, código, teléfono, dirección o producto" aria-label="Buscar pedidos, clientes o productos" className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-orange-400 focus:bg-white focus:ring-4 focus:ring-orange-100" /></label>
-            <select value={estado} onChange={(event) => setEstado(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos</option>{ESTADOS.map((item) => <option key={item}>{item}</option>)}</select>
+            <select value={estado} onChange={(event) => setEstado(event.target.value)} aria-label="Filtrar etapa del pedido" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos</option>{ETAPAS_PIPELINE.map((item) => <option key={item}>{item}</option>)}</select>
             <select value={pago} onChange={(event) => setPago(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos</option>{PAGOS.map((item) => <option key={item}>{item}</option>)}</select>
             <select value={vendedor} onChange={(event) => setVendedor(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos los vendedores</option>{vendedores.map((item) => <option key={item}>{item}</option>)}</select>
             <select value={envio} onChange={(event) => setEnvio(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos los envíos</option><option>Con envío</option><option>Sin envío</option></select>
@@ -322,8 +379,18 @@ export default function ListaPedidosPage() {
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="font-bold text-slate-900">Resultados</h2><p className="text-xs text-slate-500">{pedidosFiltrados.length} pedido{pedidosFiltrados.length === 1 ? "" : "s"} encontrado{pedidosFiltrados.length === 1 ? "" : "s"}</p></div><div className="flex items-center gap-2"><div className="flex rounded-lg border border-slate-200 p-1" role="tablist" aria-label="Vista de pedidos"><button type="button" role="tab" aria-selected={vista === "tarjetas"} onClick={() => setVista("tarjetas")} className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${vista === "tarjetas" ? "bg-slate-950 text-white" : "text-slate-600"}`}><LayoutGrid className="h-3.5 w-3.5" /> Tarjetas</button><button type="button" role="tab" aria-selected={vista === "tabla"} onClick={() => setVista("tabla")} className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${vista === "tabla" ? "bg-slate-950 text-white" : "text-slate-600"}`}><List className="h-3.5 w-3.5" /> Tabla</button></div><button onClick={() => void cargarPedidos()} disabled={loading} className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-orange-600 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Actualizar</button></div></div>
-          {loading ? <div className="p-12 text-center text-sm text-slate-500">Cargando pedidos…</div> : pedidosFiltrados.length === 0 ? <div className="p-12 text-center"><PackageCheck className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 font-semibold text-slate-700">No encontramos pedidos con estos filtros.</p><button onClick={limpiarFiltros} className="mt-3 text-sm font-bold text-orange-600">Limpiar filtros</button></div> : vista === "tabla" ? <div className="max-h-[68vh] overflow-auto"><table className="w-full min-w-[1500px] text-left text-xs"><thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase text-slate-600"><tr><th className="px-4 py-3">Pedido</th><th className="px-4 py-3">Cliente / teléfono</th><th className="px-4 py-3">Entrega</th><th className="px-4 py-3">Dirección / ubicación</th><th className="px-4 py-3">Productos</th><th className="px-4 py-3">Estado / pago</th><th className="px-4 py-3">Vendedor</th><th className="px-4 py-3 text-right">Total / saldo</th><th className="px-4 py-3">Acciones</th></tr></thead><tbody className="divide-y divide-slate-100">{pedidosFiltrados.map((pedido) => { const items = detallesPorPedido.get(pedido.id) || []; const ubicacion = [pedido.departamento_entrega, pedido.municipio_entrega, pedido.zona_entrega].filter(Boolean).join(" · "); return <tr key={pedido.id} className="align-top hover:bg-orange-50/40"><td className="px-4 py-3 font-mono font-bold text-orange-700">{pedido.codigo || "Sin código"}<span className="mt-1 block font-sans font-normal text-slate-500">Creado: {formatDate(pedido.fecha_pedido)}</span></td><td className="px-4 py-3"><span className="font-bold text-slate-900">{pedido.cliente || "Sin nombre"}</span><span className="block text-slate-500">{pedido.telefono || "Sin teléfono"}</span></td><td className="px-4 py-3">{formatDate(pedido.fecha_entrega)}<span className="block text-slate-500">{pedido.requiere_envio ? pedido.entrega_mensajero ? "Mensajería externa" : "Nuestro equipo" : "Recoger en tienda"}</span></td><td className="max-w-56 px-4 py-3">{pedido.direccion || "—"}<span className="block text-slate-500">{ubicacion}</span></td><td className="max-w-64 px-4 py-3">{items.length ? items.map((item) => `${item.cantidad || 0}× ${productosPorId.get(item.producto_id || "") || "Producto"}`).join(" · ") : "Sin productos"}</td><td className="px-4 py-3"><span className="font-semibold">{pedido.estado || "Sin estado"}</span><span className="block text-slate-500">{pedido.pago_estado || "Pendiente de pago"}</span><span className="block text-slate-500">{pedido.forma_pago || ""}</span></td><td className="px-4 py-3">{pedido.vendedor || "—"}</td><td className="px-4 py-3 text-right font-bold">{formatMoney(pedido.total)}<span className="block font-normal text-rose-700">Saldo: {formatMoney(pedido.saldo_pendiente)}</span></td><td className="px-4 py-3"><div className="flex flex-col items-start gap-2"><Link href={`/pedidos/${pedido.id}`} className="font-bold text-slate-800 underline">Ver / editar</Link><button type="button" disabled={eliminandoId === pedido.id} onClick={() => void eliminarPedido(pedido)} className="inline-flex items-center gap-1 font-bold text-rose-700 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" />{eliminandoId === pedido.id ? "Eliminando…" : "Eliminar"}</button></div></td></tr>; })}</tbody></table></div> : <div className="max-h-[68vh] divide-y divide-slate-100 overflow-y-auto">{pedidosFiltrados.map((pedido) => {
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div><h2 className="font-bold text-slate-900">Resultados</h2><p className="text-xs text-slate-500">{pedidosFiltrados.length} pedido{pedidosFiltrados.length === 1 ? "" : "s"} encontrado{pedidosFiltrados.length === 1 ? "" : "s"}</p></div>
+            <div className="flex items-center gap-2">
+              <div className="flex rounded-lg border border-slate-200 p-1" role="tablist" aria-label="Vista de pedidos">
+                <button type="button" role="tab" aria-selected={vista === "tarjetas"} onClick={() => setVista("tarjetas")} className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${vista === "tarjetas" ? "bg-slate-950 text-white" : "text-slate-600"}`}><LayoutGrid className="h-3.5 w-3.5" /> Tarjetas</button>
+                <button type="button" role="tab" aria-selected={vista === "pipeline"} onClick={() => setVista("pipeline")} className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${vista === "pipeline" ? "bg-slate-950 text-white" : "text-slate-600"}`}><PackageCheck className="h-3.5 w-3.5" /> Pipeline</button>
+                <button type="button" role="tab" aria-selected={vista === "tabla"} onClick={() => setVista("tabla")} className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-bold ${vista === "tabla" ? "bg-slate-950 text-white" : "text-slate-600"}`}><List className="h-3.5 w-3.5" /> Tabla</button>
+              </div>
+              <button onClick={() => void cargarPedidos()} disabled={loading} className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-orange-600 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Actualizar</button>
+            </div>
+          </div>
+          {loading ? <div className="p-12 text-center text-sm text-slate-500">Cargando pedidos…</div> : pedidosFiltrados.length === 0 ? <div className="p-12 text-center"><PackageCheck className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 font-semibold text-slate-700">No encontramos pedidos con estos filtros.</p><button onClick={limpiarFiltros} className="mt-3 text-sm font-bold text-orange-600">Limpiar filtros</button></div> : vista === "pipeline" ? <PipelineBoard pedidos={pedidosPipeline} detallesPorPedido={detallesPorPedido} productosPorId={productosPorId} /> : vista === "tabla" ? <div className="max-h-[68vh] overflow-auto"><table className="w-full min-w-[1500px] text-left text-xs"><thead className="sticky top-0 z-10 bg-slate-100 text-[11px] uppercase text-slate-600"><tr><th className="px-4 py-3">Pedido</th><th className="px-4 py-3">Cliente / teléfono</th><th className="px-4 py-3">Entrega</th><th className="px-4 py-3">Dirección / ubicación</th><th className="px-4 py-3">Productos</th><th className="px-4 py-3">Estado / pago</th><th className="px-4 py-3">Vendedor</th><th className="px-4 py-3 text-right">Total / saldo</th><th className="px-4 py-3">Acciones</th></tr></thead><tbody className="divide-y divide-slate-100">{pedidosFiltrados.map((pedido) => { const items = detallesPorPedido.get(pedido.id) || []; const ubicacion = [pedido.departamento_entrega, pedido.municipio_entrega, pedido.zona_entrega].filter(Boolean).join(" · "); return <tr key={pedido.id} className="align-top hover:bg-orange-50/40"><td className="px-4 py-3 font-mono font-bold text-orange-700">{pedido.codigo || "Sin código"}<span className="mt-1 block font-sans font-normal text-slate-500">Creado: {formatDate(pedido.fecha_pedido)}</span></td><td className="px-4 py-3"><span className="font-bold text-slate-900">{pedido.cliente || "Sin nombre"}</span><span className="block text-slate-500">{pedido.telefono || "Sin teléfono"}</span></td><td className="px-4 py-3">{formatDate(pedido.fecha_entrega)}<span className="block text-slate-500">{pedido.requiere_envio ? pedido.entrega_mensajero ? "Mensajería externa" : "Nuestro equipo" : "Recoger en tienda"}</span></td><td className="max-w-56 px-4 py-3">{pedido.direccion || "—"}<span className="block text-slate-500">{ubicacion}</span></td><td className="max-w-64 px-4 py-3">{items.length ? items.map((item) => `${item.cantidad || 0}× ${productosPorId.get(item.producto_id || "") || "Producto"}`).join(" · ") : "Sin productos"}</td><td className="px-4 py-3"><span className={`inline-block rounded-full px-2 py-1 font-bold ring-1 ring-inset ${statusClass(pedido.estado)}`}>{etapaPipeline(pedido.estado)}</span><ProgresoPipeline estado={pedido.estado} /><span className="mt-2 block text-slate-500">{pedido.pago_estado || "Pendiente de pago"}</span><span className="block text-slate-500">{pedido.forma_pago || ""}</span></td><td className="px-4 py-3">{pedido.vendedor || "—"}</td><td className="px-4 py-3 text-right font-bold">{formatMoney(pedido.total)}<span className="block font-normal text-rose-700">Saldo: {formatMoney(pedido.saldo_pendiente)}</span></td><td className="px-4 py-3"><div className="flex flex-col items-start gap-2"><Link href={`/pedidos/${pedido.id}`} className="font-bold text-slate-800 underline">Ver / editar</Link><button type="button" disabled={eliminandoId === pedido.id} onClick={() => void eliminarPedido(pedido)} className="inline-flex items-center gap-1 font-bold text-rose-700 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" />{eliminandoId === pedido.id ? "Eliminando…" : "Eliminar"}</button></div></td></tr>; })}</tbody></table></div> : <div className="max-h-[68vh] divide-y divide-slate-100 overflow-y-auto">{pedidosFiltrados.map((pedido) => {
             const items = detallesPorPedido.get(pedido.id) || [];
             const ubicacion = [pedido.departamento_entrega, pedido.municipio_entrega, pedido.zona_entrega].filter(Boolean).join(" · "); const etiquetaEntrega = pedido.requiere_envio ? (pedido.entrega_mensajero ? "Mensajería externa" : "Entrega por nuestro equipo") : "Recoger en tienda"; return <article key={pedido.id} className="group grid gap-4 px-5 py-5 transition hover:bg-orange-50/30 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] lg:items-center"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] font-bold text-slate-600">{pedido.codigo || "SIN CÓDIGO"}</span><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ring-inset ${statusClass(pedido.estado)}`}>{pedido.estado || "Sin estado"}</span>{pedido.pago_estado === "Pagado" ? <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">Pagado</span> : <span className="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 ring-inset ring-rose-200">Pendiente de pago</span>}</div><div className="mt-3 flex items-start gap-3"><div className="rounded-xl bg-orange-100 p-2 text-orange-700"><UserRound className="h-4 w-4" /></div><div className="min-w-0"><h3 className="truncate text-base font-black text-slate-950">{pedido.cliente || "Cliente sin nombre"}</h3><p className="mt-0.5 text-sm text-slate-500">{pedido.telefono || "Sin teléfono"}</p>{pedido.direccion && <p className="mt-1 flex items-center gap-1 truncate text-xs text-slate-500"><MapPin className="h-3.5 w-3.5 text-orange-500" />{pedido.direccion}</p>}{ubicacion && <p className="mt-1 truncate pl-5 text-xs font-semibold text-orange-700">{ubicacion}</p>}</div></div></div><div className="grid grid-cols-2 gap-x-5 gap-y-3 border-y border-slate-100 py-3 text-sm lg:border-y-0 lg:py-0"><div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Entrega</p><p className="mt-1 font-semibold text-slate-700">{formatDate(pedido.fecha_entrega)}</p></div><div><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Vendedor</p><p className="mt-1 font-semibold text-slate-700">{pedido.vendedor || "Sin asignar"}</p></div><div className="col-span-2"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Tipo de entrega</p><p className="mt-1 text-sm font-semibold text-violet-700">{etiquetaEntrega}</p></div><div className="col-span-2"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Productos</p><p className="mt-1 truncate text-sm text-slate-600">{items.length ? items.map((item) => `${item.cantidad || 0}× ${productosPorId.get(item.producto_id || "") || "Producto"}`).join(" · ") : "Sin productos registrados"}</p></div></div><div className="flex items-center justify-between gap-4 lg:flex-col lg:items-end"><div className="text-right"><p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Total</p><p className="mt-1 text-xl font-black text-emerald-600">{formatMoney(pedido.total)}</p><p className="mt-1 text-xs text-slate-500">{etiquetaEntrega}</p></div><div className="flex flex-wrap gap-2"><Link href={`/pedidos/${pedido.id}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition group-hover:border-orange-300 group-hover:text-orange-700">Ver pedido <ChevronRight className="h-3.5 w-3.5" /></Link><button type="button" disabled={eliminandoId === pedido.id} onClick={() => void eliminarPedido(pedido)} className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /> Eliminar</button></div></div></article>;
           })}</div>}
