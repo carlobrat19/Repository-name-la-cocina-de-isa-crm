@@ -120,6 +120,23 @@ export default function ClientesPage() {
     ConversacionCliente[]
   >([]);
   const [cargandoFicha, setCargandoFicha] = useState(false);
+  const [puedeUnificar, setPuedeUnificar] = useState(false);
+  const [origenFusion, setOrigenFusion] = useState<Cliente | null>(null);
+  const [principalFusion, setPrincipalFusion] = useState<Cliente | null>(null);
+  const [buscarFusion, setBuscarFusion] = useState("");
+  const [confirmacionFusion, setConfirmacionFusion] = useState("");
+  const [fusionando, setFusionando] = useState(false);
+
+  useEffect(() => {
+    let activo = true;
+    void (async () => {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) return;
+      const { data } = await supabase.from("perfiles_crm").select("rol").eq("id", auth.user.id).maybeSingle();
+      if (activo) setPuedeUnificar(data?.rol === "Administrador");
+    })();
+    return () => { activo = false; };
+  }, []);
 
   const cargar = useCallback(async () => {
     setLoading(true);
@@ -160,6 +177,7 @@ export default function ClientesPage() {
       saldosPorCliente.set(pedido.cliente_id, (saldosPorCliente.get(pedido.cliente_id) || 0) + Number(pedido.saldo_pendiente || 0));
     }
     setClientes(((clientesRespuesta.data || []) as Cliente[])
+      .filter((cliente) => !cliente.fusionado_en_id)
       .map((cliente) => ({ ...cliente, saldo: saldosPorCliente.get(cliente.id) || 0 })));
     const agrupadas: Record<string, Direccion[]> = {};
     for (const direccion of (direccionesRespuesta.data || []) as (Direccion & {
@@ -355,7 +373,39 @@ export default function ClientesPage() {
     await cargar();
   }
 
+  function cerrarFusion() {
+    setOrigenFusion(null);
+    setPrincipalFusion(null);
+    setBuscarFusion("");
+    setConfirmacionFusion("");
+  }
+
+  async function unificarClientes() {
+    if (!origenFusion || !principalFusion || confirmacionFusion !== "UNIFICAR") return;
+    setFusionando(true);
+    const { error } = await supabase.rpc("unificar_clientes_controlado", {
+      p_principal_id: principalFusion.id,
+      p_origen_id: origenFusion.id,
+      p_confirmacion: confirmacionFusion,
+    });
+    setFusionando(false);
+    if (error) {
+      alert(`No se pudo unificar: ${error.message}`);
+      return;
+    }
+    if (clienteFicha?.id === origenFusion.id) setClienteFicha(null);
+    cerrarFusion();
+    await cargar();
+  }
+
+  const candidatosFusion = clientes.filter((cliente) =>
+    cliente.id !== origenFusion?.id &&
+    `${cliente.nombre} ${cliente.telefono || ""} ${cliente.nit || ""}`
+      .toLowerCase().includes(buscarFusion.trim().toLowerCase()),
+  ).slice(0, 12);
+
   const mesActual = String(new Date().getMonth() + 1).padStart(2, "0");
+  const mesAnterior = String(new Date().getMonth() || 12).padStart(2, "0");
 
   const filtrados = useMemo(
     () =>
@@ -379,7 +429,7 @@ export default function ClientesPage() {
           (cumpleFiltro === "Todos" ||
             (cumpleFiltro === "Con fecha"
               ? Boolean(cliente.fecha_nacimiento)
-              : cliente.fecha_nacimiento?.slice(5, 7) === mesActual))
+              : cliente.fecha_nacimiento?.slice(5, 7) === (cumpleFiltro === "Mes anterior" ? mesAnterior : mesActual)))
         );
       }),
     [
@@ -391,6 +441,7 @@ export default function ClientesPage() {
       fiscalFiltro,
       cumpleFiltro,
       mesActual,
+      mesAnterior,
     ],
   );
 
@@ -694,6 +745,7 @@ export default function ClientesPage() {
                 <option>Todos</option>
                 <option>Con fecha</option>
                 <option>Este mes</option>
+                <option>Mes anterior</option>
               </select>
             </div>
             <p className="text-xs font-semibold text-slate-500">
@@ -771,6 +823,15 @@ export default function ClientesPage() {
                         >
                           <Pencil size={15} /> Editar
                         </button>
+                        {puedeUnificar && (
+                          <button
+                            type="button"
+                            onClick={() => { setOrigenFusion(cliente); setPrincipalFusion(null); setBuscarFusion(""); setConfirmacionFusion(""); }}
+                            className="rounded-xl border border-blue-200 px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-50"
+                          >
+                            Unificar
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void eliminarCliente(cliente)}
@@ -794,6 +855,51 @@ export default function ClientesPage() {
           )}
         </div>
       </div>
+      {origenFusion && (
+        <div className="fixed inset-0 z-[60] overflow-y-auto bg-slate-950/60 p-3 sm:p-8">
+          <section role="dialog" aria-modal="true" aria-label="Unificar clientes" className="mx-auto max-w-2xl rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-black text-slate-950">Unificar clientes</h2>
+                <p className="mt-1 text-sm text-slate-600">Elige la ficha que conservarás. Esta operación no se deshace desde el CRM.</p>
+              </div>
+              <button type="button" onClick={cerrarFusion} disabled={fusionando} aria-label="Cerrar" className="rounded-lg p-2 hover:bg-slate-100"><X size={20} /></button>
+            </div>
+            <div className="mt-5 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm">
+              <p className="font-bold text-slate-950">Ficha que se archivará: {origenFusion.nombre}</p>
+              <p className="text-slate-600">{origenFusion.telefono || "Sin teléfono"} · {origenFusion.nit ? `NIT ${origenFusion.nit}` : "Sin NIT"} · {moneda(origenFusion.saldo)} de saldo</p>
+              <p className="mt-1 text-slate-600">{(direcciones[origenFusion.id] || []).length} dirección(es). Sus pedidos, pagos, facturas y conversaciones pasarán a la principal.</p>
+            </div>
+            <label className="mt-5 block text-sm font-bold text-slate-800" htmlFor="buscar-principal">Buscar ficha principal por nombre, teléfono o NIT</label>
+            <input id="buscar-principal" value={buscarFusion} onChange={(e) => { setBuscarFusion(e.target.value); setPrincipalFusion(null); setConfirmacionFusion(""); }} className={`${campo} mt-2`} placeholder="Escribe para encontrar al cliente" />
+            {buscarFusion.trim() && (
+              <div className="mt-2 max-h-44 overflow-y-auto rounded-xl border border-slate-200">
+                {candidatosFusion.map((cliente) => (
+                  <button key={cliente.id} type="button" onClick={() => setPrincipalFusion(cliente)} className={`block w-full border-b border-slate-100 px-4 py-2 text-left text-sm hover:bg-blue-50 ${principalFusion?.id === cliente.id ? "bg-blue-50 font-bold" : ""}`}>
+                    {cliente.nombre} · {cliente.telefono || "Sin teléfono"} · {cliente.nit ? `NIT ${cliente.nit}` : "Sin NIT"}
+                  </button>
+                ))}
+                {!candidatosFusion.length && <p className="p-3 text-sm text-slate-500">Sin coincidencias.</p>}
+              </div>
+            )}
+            {principalFusion && (
+              <div className="mt-4 space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm">
+                <p className="font-bold text-slate-950">Conservar: {principalFusion.nombre}</p>
+                <p className="text-slate-700">Teléfono: {principalFusion.telefono || origenFusion.telefono || "Sin teléfono"} · NIT: {principalFusion.nit || origenFusion.nit || "Sin NIT"}</p>
+                <p className="text-slate-700">Saldo combinado: {moneda(Number(principalFusion.saldo || 0) + Number(origenFusion.saldo || 0))}. Se conservan los datos de la principal y se completan sus campos vacíos con los de la otra ficha.</p>
+                {principalFusion.nit && origenFusion.nit && principalFusion.nit.trim().toUpperCase() !== origenFusion.nit.trim().toUpperCase() && <p className="font-bold text-red-700">NIT distintos: corrige las fichas antes de unirlas.</p>}
+                <p className="text-slate-600">La ficha secundaria queda archivada y se registra quién hizo la unión. Los nombres y teléfonos guardados históricamente en pedidos no se reescriben.</p>
+                <label className="block font-semibold text-slate-800" htmlFor="confirmar-fusion">Para confirmar, escribe UNIFICAR</label>
+                <input id="confirmar-fusion" value={confirmacionFusion} onChange={(e) => setConfirmacionFusion(e.target.value)} className={campo} autoComplete="off" />
+              </div>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={cerrarFusion} disabled={fusionando} className="rounded-xl border border-slate-200 px-4 py-2 font-bold text-slate-700">Cancelar</button>
+              <button type="button" onClick={() => void unificarClientes()} disabled={fusionando || !principalFusion || confirmacionFusion !== "UNIFICAR" || Boolean(principalFusion?.nit && origenFusion.nit && principalFusion.nit.trim().toUpperCase() !== origenFusion.nit.trim().toUpperCase())} className="rounded-xl bg-slate-950 px-4 py-2 font-bold text-white disabled:opacity-40">{fusionando ? "Unificando…" : "Unificar clientes"}</button>
+            </div>
+          </section>
+        </div>
+      )}
       {clienteFicha && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/50 p-3 backdrop-blur-sm sm:p-6">
           <section

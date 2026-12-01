@@ -25,6 +25,7 @@ export type Cliente = {
   notas: string | null;
   estado?: string;
   fecha_nacimiento?: string | null;
+  fusionado_en_id?: string | null;
   created_at: string;
 };
 
