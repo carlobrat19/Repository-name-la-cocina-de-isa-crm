@@ -3,6 +3,15 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../lib/supabase";
+import UnificarIngredientes from "./unificar-ingredientes";
+import ReporteIngredientes from "./reporte-ingredientes";
+
+const SUBCATEGORIAS: Record<string, string[]> = {
+  "Sin clasificar": ["Sin clasificar"],
+  "Materia prima": ["Aceites y grasas", "Verduras y hortalizas", "Carnes y embutidos", "Frutas", "Lácteos", "Huevos", "Granos, harinas y pastas", "Semillas y frutos secos", "Azúcares y endulzantes", "Dulces y chocolates", "Repostería y decoración comestible", "Condimentos y salsas", "Bebidas e infusiones", "Conservas y enlatados", "Panificados y preparados", "Otros"],
+  Empaques: ["Bolsas", "Cajas y bandejas", "Contenedores y moldes", "Papel y etiquetas", "Presentación", "Otros"],
+  "Otros insumos": ["Decoración de panes", "Materiales de actividad", "Utensilios desechables", "Compras por desglosar", "Otros"],
+};
 
 type Unidad = "g" | "ml" | "unidad";
 type Ingrediente = {
@@ -11,7 +20,11 @@ type Ingrediente = {
   unidad_base: Unidad;
   costo_referencia: number | string;
   stock_actual: number | string;
+  stock_minimo: number | string;
+  categoria_insumo: string;
+  subcategoria_insumo: string;
   activo: boolean;
+  fusionado_en_id: string | null;
   notas: string | null;
 };
 type Movimiento = {
@@ -54,6 +67,22 @@ export default function IngredientesPage() {
   const [nota, setNota] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [cargando, setCargando] = useState(true);
+  const [puedeUnificar, setPuedeUnificar] = useState(false);
+  const [vista, setVista] = useState<"inventario" | "reporte" | "unificar">("inventario");
+  const [categoria, setCategoria] = useState("Sin clasificar");
+  const [subcategoria, setSubcategoria] = useState("Sin clasificar");
+  const [stockMinimo, setStockMinimo] = useState("0");
+
+  useEffect(() => {
+    let vigente = true;
+    void (async () => {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) return;
+      const { data } = await supabase.from("perfiles_crm").select("rol").eq("id", auth.user.id).maybeSingle();
+      if (vigente) setPuedeUnificar(data?.rol === "Administrador");
+    })();
+    return () => { vigente = false; };
+  }, []);
 
   useEffect(() => {
     if (!formularioAbierto) return;
@@ -75,7 +104,7 @@ export default function IngredientesPage() {
       supabase
         .from("ingredientes")
         .select(
-          "id,nombre,unidad_base,costo_referencia,stock_actual,activo,notas",
+          "id,nombre,unidad_base,costo_referencia,stock_actual,stock_minimo,categoria_insumo,subcategoria_insumo,activo,notas,fusionado_en_id",
         )
         .order("nombre"),
       supabase
@@ -92,7 +121,7 @@ export default function IngredientesPage() {
       alert("No se pudo cargar el inventario de ingredientes.");
       return;
     }
-    setIngredientes((ingredientesRespuesta.data || []) as Ingrediente[]);
+    setIngredientes(((ingredientesRespuesta.data || []) as Ingrediente[]).filter((item) => !item.fusionado_en_id));
     setMovimientos(
       (movimientosRespuesta.data || []) as unknown as Movimiento[],
     );
@@ -132,6 +161,9 @@ export default function IngredientesPage() {
     setStock("0");
     setCosto("0");
     setNota("");
+    setCategoria("Sin clasificar");
+    setSubcategoria("Sin clasificar");
+    setStockMinimo("0");
   };
   const editar = (ingrediente: Ingrediente) => {
     setSeleccionado(ingrediente);
@@ -140,6 +172,9 @@ export default function IngredientesPage() {
     setStock(String(ingrediente.stock_actual));
     setCosto(String(ingrediente.costo_referencia));
     setNota("");
+    setCategoria(ingrediente.categoria_insumo);
+    setSubcategoria(ingrediente.subcategoria_insumo);
+    setStockMinimo(String(ingrediente.stock_minimo));
     setFormularioAbierto(true);
   };
   const eliminar = async (ingrediente: Ingrediente) => {
@@ -162,19 +197,28 @@ export default function IngredientesPage() {
 
   const guardar = async (event: FormEvent) => {
     event.preventDefault();
-    if (!nombre.trim() || Number(stock) < 0 || Number(costo) < 0) {
+    if (!nombre.trim() || Number(stock) < 0 || Number(costo) < 0 || Number(stockMinimo) < 0 || !SUBCATEGORIAS[categoria]?.includes(subcategoria)) {
       alert("Completa nombre, existencias y costo con valores válidos.");
+      return;
+    }
+    if (!seleccionado && ingredientes.some((item) =>
+      item.nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+      === nombre.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim())) {
+      alert("Ya hay un ingrediente con un nombre equivalente. Revísalo antes de crear otro.");
       return;
     }
     setGuardando(true);
     if (seleccionado) {
-      const { error } = await supabase.rpc("ajustar_ingrediente", {
+      const { error } = await supabase.rpc("ajustar_ingrediente_clasificado", {
         p_ingrediente_id: seleccionado.id,
         p_nombre: nombre.trim(),
         p_unidad_base: unidad,
         p_stock_final: Number(stock),
         p_costo_referencia: Number(costo),
         p_nota: nota.trim() || null,
+        p_categoria_insumo: categoria,
+        p_subcategoria_insumo: subcategoria,
+        p_stock_minimo: Number(stockMinimo),
       });
       setGuardando(false);
       if (error) {
@@ -196,6 +240,9 @@ export default function IngredientesPage() {
           stock_actual: Number(stock),
           costo_referencia: Number(costo),
           notas: nota.trim() || null,
+          categoria_insumo: categoria,
+          subcategoria_insumo: subcategoria,
+          stock_minimo: Number(stockMinimo),
         });
       setGuardando(false);
       if (error) {
@@ -277,6 +324,17 @@ export default function IngredientesPage() {
             Ir a recetas y costos
           </Link>
         </header>
+        <nav aria-label="Secciones de ingredientes" className="mb-6 flex flex-wrap gap-2">
+          {(["inventario", "reporte", ...(puedeUnificar ? ["unificar" as const] : [])] as const).map((opcion) => (
+            <button key={opcion} type="button" onClick={() => setVista(opcion)} aria-current={vista === opcion ? "page" : undefined}
+              className={`rounded-xl px-4 py-2 text-sm font-bold ${vista === opcion ? "bg-slate-950 text-white" : "border border-slate-200 bg-white text-slate-700"}`}>
+              {opcion === "inventario" ? "Inventario" : opcion === "reporte" ? "Reporte y compras" : "Unificar duplicados"}
+            </button>
+          ))}
+        </nav>
+        {vista === "reporte" && <ReporteIngredientes ingredientes={ingredientes.filter((item) => item.activo)} />}
+        {vista === "unificar" && puedeUnificar && <UnificarIngredientes ingredientes={ingredientes} alUnificar={cargar} />}
+        {vista === "inventario" && <>
         <section className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Ingredientes</p>
@@ -364,6 +422,18 @@ export default function IngredientesPage() {
                   />
                 </label>
               </div>
+              <label className="block text-sm font-bold text-slate-700">
+                Categoría
+                <select value={categoria} onChange={(event) => { setCategoria(event.target.value); setSubcategoria(SUBCATEGORIAS[event.target.value][0]); }} className="mt-2 w-full rounded-xl border border-slate-200 bg-white p-3">
+                  {Object.keys(SUBCATEGORIAS).map((opcion) => <option key={opcion}>{opcion}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-bold text-slate-700">
+                Subcategoría
+                <select value={subcategoria} onChange={(event) => setSubcategoria(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-white p-3">
+                  {SUBCATEGORIAS[categoria].map((opcion) => <option key={opcion}>{opcion}</option>)}
+                </select>
+              </label>
               <label className="block text-sm font-bold text-slate-700 md:col-span-2">
                 Costo por {unidad}
                 <input
@@ -378,6 +448,10 @@ export default function IngredientesPage() {
                   Ejemplo: si compras 1 litro de aceite a Q25, usa ml y registra
                   1000 existencias con costo Q0.025 por ml.
                 </span>
+              </label>
+              <label className="block text-sm font-bold text-slate-700">
+                Existencia mínima para alerta ({unidad})
+                <input type="number" min="0" step="0.001" value={stockMinimo} onChange={(event) => setStockMinimo(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 p-3" />
               </label>
               <label className="block text-sm font-bold text-slate-700">
                 Nota del ajuste
@@ -597,6 +671,7 @@ export default function IngredientesPage() {
           </div></>
           }
         </section>
+        </>}
       </div>
     </main>
   );
