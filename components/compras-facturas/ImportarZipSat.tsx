@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { moneda } from "@/lib/crm";
 import CrearInsumoFactura, { type InsumoFactura } from "@/components/compras-facturas/CrearInsumoFactura";
+import type { FacturaPdfFel } from "@/lib/leer-pdf-fel";
+import { interpretarComprobante } from "@/lib/interpretar-comprobante";
 
 type Proveedor = { id: string; nombre: string; nit: string | null };
 type FacturaExistente = { id: string; proveedor_id: string; numero: string | null };
@@ -13,7 +15,9 @@ type Equivalencia = { id: string; proveedor_id: string; descripcion: string; ing
 type ItemFEL = { descripcion: string; cantidad: number | null; unidad: string | null; monto: number; categoria: string; sugerida: boolean; ingredienteId: string; ingredienteSugerido: string; cantidadBase: string; recordar: boolean };
 type FacturaFEL = {
   archivo: string;
-  xml: string;
+  adjunto: Blob;
+  extension: string;
+  mime: string;
   nit: string;
   proveedor: string;
   numero: string;
@@ -65,7 +69,15 @@ function leerFel(xml: string, archivo: string): FacturaFEL {
     const monto = Number(valor("Total") || valor("Precio"));
     return { descripcion: valor("Descripcion"), cantidad: Number.isFinite(cantidad) && cantidad > 0 ? cantidad : null, unidad: valor("UnidadMedida") || null, monto, categoria: "Por clasificar", sugerida: false, ingredienteId: "", ingredienteSugerido: "", cantidadBase: "", recordar: false };
   }).filter((item) => item.descripcion && Number.isFinite(item.monto) && item.monto >= 0);
-  return { archivo, xml, nit, proveedor, numero, fecha, total, impuesto: Number.isFinite(impuesto) ? impuesto : 0, items, categoria: "Por clasificar" };
+  return { archivo, adjunto: new Blob([xml], { type: "application/xml" }), extension: "xml", mime: "application/xml", nit, proveedor, numero, fecha, total, impuesto: Number.isFinite(impuesto) ? impuesto : 0, items, categoria: "Por clasificar" };
+}
+
+function desdeLectura(datos: FacturaPdfFel, archivo: string, adjunto: Blob, extension: string, mime: string): FacturaFEL {
+  if (!datos.nit || !datos.proveedor || !datos.numero || !/^\d{4}-\d{2}-\d{2}$/.test(datos.fecha) || !Number.isFinite(datos.total) || datos.total < 0) {
+    throw new Error("No se reconocieron con seguridad proveedor, NIT, número, fecha y total; cárgala individualmente para corregirla");
+  }
+  return { archivo, adjunto, extension, mime, nit: datos.nit, proveedor: datos.proveedor, numero: datos.numero, fecha: datos.fecha, total: datos.total, impuesto: Number.isFinite(datos.impuesto) ? datos.impuesto : 0,
+    items: datos.lineas.map((linea) => ({ descripcion: linea.descripcion, cantidad: linea.cantidad, unidad: null, monto: linea.monto, categoria: "Por clasificar", sugerida: false, ingredienteId: "", ingredienteSugerido: "", cantidadBase: "", recordar: false })), categoria: "Por clasificar" };
 }
 
 export default function ImportarZipSat({ usuarioId, proveedores, facturas, lineasExistentes, ingredientes, equivalencias, alGuardar }: { usuarioId: string | null; proveedores: Proveedor[]; facturas: FacturaExistente[]; lineasExistentes: LineaExistente[]; ingredientes: Ingrediente[]; equivalencias: Equivalencia[]; alGuardar: () => Promise<void> }) {
@@ -182,7 +194,7 @@ export default function ImportarZipSat({ usuarioId, proveedores, facturas, linea
   async function leerZip(archivo: File | null) {
     setFilas([]); setSeleccionadas(new Set()); setProcesadas(new Set()); setProblemas([]); setMensaje("");
     if (!archivo) return;
-    if (!archivo.name.toLowerCase().endsWith(".zip") || archivo.size > 20 * 1024 * 1024) { setMensaje("Selecciona un ZIP de la SAT de máximo 20 MB."); return; }
+    if (!archivo.name.toLowerCase().endsWith(".zip") || archivo.size > 20 * 1024 * 1024) { setMensaje("Selecciona un ZIP de facturas de máximo 20 MB."); return; }
     setLeyendo(true);
     try {
       const JSZip = (await import("jszip")).default;
@@ -191,14 +203,34 @@ export default function ImportarZipSat({ usuarioId, proveedores, facturas, linea
       if (entradas.length > 500) throw new Error("El ZIP supera el límite de 500 archivos.");
       const errores: string[] = [];
       const leidas: FacturaFEL[] = [];
-      let caracteres = 0;
+      let bytesLeidos = 0;
       for (const entrada of entradas) {
-        if (!entrada.name.toLowerCase().endsWith(".xml")) { errores.push(`${entrada.name}: no es XML`); continue; }
+        const extension = entrada.name.split(".").pop()?.toLowerCase();
+        if (!extension || !["xml", "pdf", "jpg", "jpeg", "png", "webp"].includes(extension)) { errores.push(`${entrada.name}: formato no admitido`); continue; }
         try {
-          const xml = await entrada.async("string");
-          caracteres += xml.length;
-          if (xml.length > 2_000_000 || caracteres > 80_000_000) throw new Error("Archivo demasiado grande");
-          leidas.push(leerFel(xml, entrada.name));
+          const bytes = await entrada.async("uint8array");
+          bytesLeidos += bytes.byteLength;
+          if (bytes.byteLength > 4 * 1024 * 1024 || bytesLeidos > 80 * 1024 * 1024) throw new Error("El archivo o el contenido descomprimido supera el límite permitido");
+          if (extension === "xml") {
+            leidas.push(leerFel(new TextDecoder().decode(bytes), entrada.name));
+          } else if (extension === "pdf") {
+            if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("PDF inválido");
+            const pdf = new File([new Uint8Array(bytes)], entrada.name, { type: "application/pdf" });
+            const { data: sesion } = await supabase.auth.getSession();
+            if (!sesion.session) throw new Error("Inicia sesión para leer el PDF");
+            const formulario = new FormData(); formulario.set("archivo", pdf);
+            const respuesta = await fetch("/api/compras-facturas/leer-pdf", { method: "POST", headers: { Authorization: `Bearer ${sesion.session.access_token}` }, body: formulario });
+            const resultado = await respuesta.json() as { factura?: FacturaPdfFel; error?: string };
+            if (!respuesta.ok || !resultado.factura) throw new Error(resultado.error || "No se pudo leer el PDF; cárgalo individualmente");
+            leidas.push(desdeLectura(resultado.factura, entrada.name, pdf, "pdf", "application/pdf"));
+          } else {
+            const mime = extension === "jpg" ? "image/jpeg" : `image/${extension}`;
+            const imagen = new File([new Uint8Array(bytes)], entrada.name, { type: mime });
+            const { leerComprobanteOcr } = await import("@/lib/leer-comprobante-ocr");
+            const lectura = interpretarComprobante((await leerComprobanteOcr(imagen)).texto);
+            if (lectura.advertencias.length || lectura.total === null) throw new Error("Lectura incompleta; cárgala individualmente y revisa los datos");
+            leidas.push(desdeLectura({ proveedor: lectura.proveedor, nit: lectura.nit, numero: lectura.numero, fecha: lectura.fecha, total: lectura.total, impuesto: lectura.impuesto || 0, lineas: lectura.lineas }, entrada.name, imagen, extension, mime));
+          }
         } catch (error) { errores.push(`${entrada.name}: ${error instanceof Error ? error.message : "No se pudo leer"}`); }
       }
       const nitPorFactura = new Map(facturas.map((factura) => [factura.id, normalizar(proveedores.find((proveedor) => proveedor.id === factura.proveedor_id)?.nit || "")]));
@@ -220,7 +252,7 @@ export default function ImportarZipSat({ usuarioId, proveedores, facturas, linea
         else if (!opciones?.size && /\bHARINA\b/.test(descripcionClave(item.descripcion))) { item.categoria = "Materia prima"; item.sugerida = true; }
       }
       setFilas(leidas); setProblemas(errores); setFacturaDetalle("");
-      setMensaje(`${leidas.length} facturas FEL leídas. Revisa la lista y selecciona solo las que quieres documentar.`);
+      setMensaje(`${leidas.length} facturas leídas. Revisa los datos y selecciona solo las que quieres documentar. Los archivos no reconocidos aparecen en avisos.`);
     } catch (error) { setMensaje(error instanceof Error ? error.message : "No se pudo abrir el ZIP."); }
     finally { setLeyendo(false); }
   }
@@ -252,7 +284,7 @@ export default function ImportarZipSat({ usuarioId, proveedores, facturas, linea
           if (error || !data) throw new Error(error?.message || "No se pudo crear el proveedor");
           proveedorId = String(data.id); proveedoresPorNit.set(normalizar(fila.nit), proveedorId);
         }
-        const { data: factura, error: facturaError } = await supabase.from("facturas_compra").insert({ proveedor_id: proveedorId, numero: fila.numero, fecha: fila.fecha, total: fila.total, impuesto: fila.impuesto, categoria: fila.categoria, notas: "Importada desde ZIP FEL de la SAT; revisar categoría y vinculación de compras.", creado_por: usuarioId }).select("id").single();
+        const { data: factura, error: facturaError } = await supabase.from("facturas_compra").insert({ proveedor_id: proveedorId, numero: fila.numero, fecha: fila.fecha, total: fila.total, impuesto: fila.impuesto, categoria: fila.categoria, notas: "Importada desde ZIP; revisar categoría y vinculación de compras.", creado_por: usuarioId }).select("id").single();
         if (facturaError || !factura) throw new Error(facturaError?.code === "23505" ? "Factura ya registrada" : facturaError?.message || "No se pudo guardar la factura");
         guardadas.add(fila.archivo);
         if (fila.items.length) {
@@ -270,8 +302,8 @@ export default function ImportarZipSat({ usuarioId, proveedores, facturas, linea
             }
           }
         }
-        const path = `${factura.id}/${crypto.randomUUID()}.xml`;
-        const { error: archivoError } = await supabase.storage.from("facturas-compra").upload(path, new Blob([fila.xml], { type: "application/xml" }), { contentType: "application/xml", upsert: false });
+        const path = `${factura.id}/${crypto.randomUUID()}.${fila.extension}`;
+        const { error: archivoError } = await supabase.storage.from("facturas-compra").upload(path, fila.adjunto, { contentType: fila.mime, upsert: false });
         if (archivoError) errores.push(`${fila.archivo}: factura guardada sin adjunto (${archivoError.message})`);
         else {
           const { error } = await supabase.from("facturas_compra").update({ comprobante_path: path }).eq("id", factura.id);
@@ -287,9 +319,9 @@ export default function ImportarZipSat({ usuarioId, proveedores, facturas, linea
   }
 
   return <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-    <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.2em] text-orange-600">Importación masiva</p><h2 className="mt-1 text-2xl font-black">ZIP de la SAT</h2><p className="mt-1 max-w-3xl text-sm text-slate-600">Carga, revisa y vincula los artículos antes de guardar facturas. Esta importación no mueve caja ni inventario.</p></div>{!!filas.length && <button type="button" disabled={!seleccionadas.size || importando || !usuarioId} onClick={() => void importar()} className="rounded-xl bg-orange-500 px-5 py-3 text-sm font-black text-white disabled:opacity-50">{importando ? avance : `Importar ${seleccionadas.size} facturas`}</button>}</div>
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[.2em] text-orange-600">Importación masiva</p><h2 className="mt-1 text-2xl font-black">Facturas por lote desde ZIP</h2><p className="mt-1 max-w-3xl text-sm text-slate-600">Acepta XML FEL, PDF e imágenes JPG, PNG o WebP. Revisa cada lectura antes de guardar; los archivos que no se reconozcan se informan por separado. Esta importación no mueve caja ni inventario.</p></div>{!!filas.length && <button type="button" disabled={!seleccionadas.size || importando || !usuarioId} onClick={() => void importar()} className="rounded-xl bg-orange-500 px-5 py-3 text-sm font-black text-white disabled:opacity-50">{importando ? avance : `Importar ${seleccionadas.size} facturas`}</button>}</div>
     <nav aria-label="Pasos de importación" className="mt-4 grid gap-2 text-xs sm:grid-cols-2 xl:grid-cols-4"><a href="#zip-cargar" className="rounded-xl border border-slate-200 bg-slate-50 p-3"><b className="text-orange-600">1 · Cargar ZIP</b><span className="mt-1 block text-slate-600">Leer XML sin guardarlos</span></a><a href="#zip-articulos" className="rounded-xl border border-slate-200 bg-slate-50 p-3"><b className="text-orange-600">2 · Cuadrar artículos</b><span className="mt-1 block text-slate-600">Ingrediente y cantidad</span></a><a href="#zip-facturas" className="rounded-xl border border-slate-200 bg-slate-50 p-3"><b className="text-orange-600">3 · Elegir facturas</b><span className="mt-1 block text-slate-600">Categoría y selección</span></a><a href="#zip-revision" className="rounded-xl border border-slate-200 bg-slate-50 p-3"><b className="text-orange-600">4 · Revisar detalles</b><span className="mt-1 block text-slate-600">Confirmar antes de importar</span></a></nav>
-    <div id="zip-cargar" className="mt-4 rounded-xl border border-slate-200 p-3"><label className="text-sm font-bold" htmlFor="archivo-zip-sat">Seleccionar ZIP descargado de la SAT</label><input id="archivo-zip-sat" aria-label="ZIP de facturas FEL de la SAT" type="file" accept=".zip,application/zip,application/x-zip-compressed" disabled={leyendo || importando} onChange={(event) => void leerZip(event.target.files?.[0] || null)} className="mt-2 w-full rounded-xl border border-slate-200 p-3 text-sm"/></div>
+    <div id="zip-cargar" className="mt-4 rounded-xl border border-slate-200 p-3"><label className="text-sm font-bold" htmlFor="archivo-zip-sat">Seleccionar ZIP con facturas</label><input id="archivo-zip-sat" aria-label="ZIP de facturas XML, PDF o imágenes" type="file" accept=".zip,application/zip,application/x-zip-compressed" disabled={leyendo || importando} onChange={(event) => void leerZip(event.target.files?.[0] || null)} className="mt-2 w-full rounded-xl border border-slate-200 p-3 text-sm"/></div>
     {leyendo && <p role="status" className="mt-3 text-sm font-semibold">Leyendo facturas del ZIP…</p>}
     {mensaje && <p role="status" className="mt-3 rounded-xl bg-blue-50 p-3 text-sm text-blue-900">{mensaje}</p>}
     {!!problemas.length && <details className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950"><summary className="cursor-pointer font-bold">{problemas.length} archivos o avisos para revisar</summary><ul className="mt-2 max-h-44 overflow-y-auto pl-5">{problemas.map((problema, indice) => <li key={`${indice}-${problema}`} className="list-disc">{problema}</li>)}</ul></details>}
