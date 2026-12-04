@@ -69,6 +69,10 @@ export default function IngredientesPage() {
   const [cargando, setCargando] = useState(true);
   const [puedeUnificar, setPuedeUnificar] = useState(false);
   const [vista, setVista] = useState<"inventario" | "reporte" | "unificar">("inventario");
+  useEffect(() => {
+    const timer = window.setTimeout(() => { if (window.location.hash === "#cargar-existencias") setVista("reporte"); }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [categoria, setCategoria] = useState("Sin clasificar");
   const [subcategoria, setSubcategoria] = useState("Sin clasificar");
   const [stockMinimo, setStockMinimo] = useState("0");
@@ -332,7 +336,7 @@ export default function IngredientesPage() {
             </button>
           ))}
         </nav>
-        {vista === "reporte" && <ReporteIngredientes ingredientes={ingredientes.filter((item) => item.activo)} />}
+        {vista === "reporte" && <ReporteIngredientes ingredientes={ingredientes.filter((item) => item.activo)} onInventarioActualizado={cargar} />}
         {vista === "unificar" && puedeUnificar && <UnificarIngredientes ingredientes={ingredientes} alUnificar={cargar} />}
         {vista === "inventario" && <>
         <section className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

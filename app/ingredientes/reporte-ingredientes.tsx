@@ -19,7 +19,7 @@ type PedidoIngrediente = { ingrediente_id: string; codigo: string; fecha_entrega
 const cantidad = (valor: number) => valor.toLocaleString("es-GT", { maximumFractionDigits: 3 });
 const dinero = (valor: number) => `Q${valor.toLocaleString("es-GT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default function ReporteIngredientes({ ingredientes }: { ingredientes: InsumoInventario[] }) {
+export default function ReporteIngredientes({ ingredientes, onInventarioActualizado }: { ingredientes: InsumoInventario[]; onInventarioActualizado: () => Promise<void> }) {
   const [plan, setPlan] = useState<RespuestaPlan | null>(null);
   const [detallePedidos, setDetallePedidos] = useState<PedidoIngrediente[]>([]);
   const [detalleError, setDetalleError] = useState(false);
@@ -32,6 +32,9 @@ export default function ReporteIngredientes({ ingredientes }: { ingredientes: In
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [rangoAplicado, setRangoAplicado] = useState("");
+  const [cantidadesCargar, setCantidadesCargar] = useState<Record<string, string>>({});
+  const [guardandoExistencias, setGuardandoExistencias] = useState(false);
+  const [mensajeExistencias, setMensajeExistencias] = useState("");
 
   const cargarPlan = useCallback(async (fechaDesde: string, fechaHasta: string) => {
     if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
@@ -88,6 +91,10 @@ export default function ReporteIngredientes({ ingredientes }: { ingredientes: In
   const porComprar = filas.filter((fila) => fila.compra_total > 0);
   const paraPedidos = filas.filter((fila) => fila.faltante > 0);
   const paraReponer = filas.filter((fila) => fila.reposicion > 0);
+  const ingredientesPendientes = useMemo(() => filas.filter((fila) => fila.necesario > 0)
+    .sort((a, b) => b.faltante - a.faltante || a.nombre.localeCompare(b.nombre, "es")), [filas]);
+  const cantidadesElegidas = ingredientesPendientes.map((fila) => ({ fila, texto: cantidadesCargar[fila.id]?.trim() || "" }))
+    .filter(({ texto }) => texto !== "");
   const costoFaltante = porComprar.reduce((total, fila) => total + fila.costo_total, 0);
   const sinPrecio = porComprar.filter((fila) => Number(fila.costo_referencia) <= 0);
   const pedidosPorIngrediente = useMemo(() => {
@@ -115,6 +122,48 @@ export default function ReporteIngredientes({ ingredientes }: { ingredientes: In
     })).sort((a, b) => b.presupuesto - a.presupuesto || a.nombre.localeCompare(b.nombre, "es"));
   }, [filtradas, pedidosPorIngrediente]);
   const presupuestoMaximo = Math.max(1, ...gruposCompra.map((grupo) => grupo.presupuesto));
+
+  function completarFaltantes() {
+    setCantidadesCargar(Object.fromEntries(ingredientesPendientes.filter((fila) => fila.faltante > 0)
+      .map((fila) => [fila.id, String(Math.ceil(fila.faltante * 1000) / 1000)])));
+    setMensajeExistencias("Revisa las cantidades antes de guardar: solo registra lo que ya tienes físicamente.");
+  }
+
+  async function guardarExistencias() {
+    if (guardandoExistencias || cargando) return;
+    if (!cantidadesElegidas.length) { setMensajeExistencias("Escribe la cantidad que recibiste de al menos un ingrediente."); return; }
+    if (cantidadesElegidas.some(({ texto }) => !Number.isFinite(Number(texto)) || Number(texto) <= 0 || Math.abs(Math.round(Number(texto) * 1000) - Number(texto) * 1000) > 0.000001)) {
+      setMensajeExistencias("Usa cantidades positivas con máximo tres decimales; deja en blanco lo que no recibiste."); return;
+    }
+    if (!window.confirm(`¿Registrar existencias físicas de ${cantidadesElegidas.length} ingrediente(s)? Esto no crea una compra ni un gasto.`)) return;
+    setGuardandoExistencias(true); setMensajeExistencias("");
+    let guardados = 0;
+    let fallo = "";
+    try {
+      const ids = cantidadesElegidas.map(({ fila }) => fila.id);
+      const { data: actuales, error: errorLectura } = await supabase.from("ingredientes")
+        .select("id,nombre,unidad_base,stock_actual,costo_referencia").in("id", ids);
+      if (errorLectura || !actuales || actuales.length !== ids.length) throw new Error("No se pudo verificar el inventario actual. Actualiza e intenta de nuevo.");
+      const porId = new Map(actuales.map((item) => [item.id, item]));
+      for (const { fila, texto } of cantidadesElegidas) {
+        const actual = porId.get(fila.id);
+        if (!actual || Number(actual.stock_actual) !== Number(fila.stock_actual)) throw new Error(`Cambió la existencia de ${fila.nombre}. Actualiza la lista antes de continuar.`);
+        const nuevaExistencia = Number((Number(actual.stock_actual) + Number(texto)).toFixed(3));
+        const { error: errorAjuste } = await supabase.rpc("ajustar_ingrediente", {
+          p_ingrediente_id: fila.id, p_nombre: actual.nombre, p_unidad_base: actual.unidad_base,
+          p_stock_final: nuevaExistencia, p_costo_referencia: Number(actual.costo_referencia),
+          p_nota: `Carga de existencias para pedidos pendientes · +${texto} ${fila.unidad_base}`,
+        });
+        if (errorAjuste) throw new Error(`No se pudo registrar ${fila.nombre}: ${errorAjuste.message}`);
+        guardados++;
+      }
+    } catch (error) { fallo = error instanceof Error ? error.message : "No se pudo completar la carga."; }
+    setCantidadesCargar({});
+    await onInventarioActualizado();
+    await cargarPlan(desde, hasta);
+    setGuardandoExistencias(false);
+    setMensajeExistencias(fallo ? `${guardados} ingrediente(s) guardados. ${fallo} Revisa la lista antes de reintentar.` : `${guardados} ingrediente(s) actualizados. El historial quedó registrado; no se creó ningún gasto.`);
+  }
 
   function descargar() {
     exportarExcel("reporte-ingredientes-la-cocina-de-isa", [
@@ -158,7 +207,13 @@ export default function ReporteIngredientes({ ingredientes }: { ingredientes: In
       </div>
       {plan?.por_fecha?.length ? <p className="mt-3 text-sm text-slate-600">Pedidos por entrega: {plan.por_fecha.map((item) => `${item.fecha}: ${item.pedidos}`).join(" · ")}</p> : null}
     </section>
-    <section className="order-2 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+    <section className="order-1 rounded-3xl border border-emerald-200 bg-white p-5 shadow-sm" aria-label="Carga de existencias para pedidos pendientes">
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-black text-slate-950">Cargar existencias para pedidos pendientes</h3><p className="mt-1 max-w-3xl text-sm text-slate-600">Todos los ingredientes necesarios están aquí, sin buscarlos uno por uno. Escribe cuánto ya tienes físicamente y aún no está registrado; se suma a la existencia actual. Esto es un ajuste, no una compra. Si registras la misma entrada después en Compras y facturas, duplicarías el inventario.</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={completarFaltantes} disabled={cargando || guardandoExistencias || !paraPedidos.length} className="rounded-xl border border-emerald-300 px-3 py-2 text-sm font-bold text-emerald-800 disabled:opacity-50">Rellenar faltantes</button><button type="button" onClick={() => void guardarExistencias()} disabled={cargando || guardandoExistencias || !cantidadesElegidas.length} className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{guardandoExistencias ? "Guardando…" : `Guardar ${cantidadesElegidas.length} existencias`}</button></div></div>
+      {mensajeExistencias && <p role="status" className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{mensajeExistencias}</p>}
+      {plan?.sin_receta?.length ? <p className="mt-3 text-xs text-amber-800">El cálculo es parcial porque hay productos sin receta; verifica esas cantidades antes de usar «Rellenar faltantes».</p> : null}
+      <div className="mt-4 max-h-[29rem] overflow-auto rounded-xl border border-slate-200"><table className="w-full min-w-[690px] text-sm"><thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase text-slate-600"><tr><th className="p-3">Ingrediente</th><th className="p-3 text-right">Necesario</th><th className="p-3 text-right">Hay</th><th className="p-3 text-right">Falta</th><th className="p-3">Agregar existencia</th></tr></thead><tbody>{ingredientesPendientes.map((fila) => <tr key={fila.id} className="border-t border-slate-100"><td className="p-3 font-semibold text-slate-900">{fila.nombre}<span className="block text-xs font-normal text-slate-500">{fila.categoria_insumo} · {fila.subcategoria_insumo}</span></td><td className="p-3 text-right">{cantidad(fila.necesario)} {fila.unidad_base}</td><td className="p-3 text-right">{cantidad(Number(fila.stock_actual))}</td><td className={`p-3 text-right font-bold ${fila.faltante > 0 ? "text-rose-700" : "text-emerald-700"}`}>{cantidad(fila.faltante)}</td><td className="p-3"><div className="flex items-center gap-2"><input type="number" inputMode="decimal" min="0" step="0.001" value={cantidadesCargar[fila.id] || ""} onChange={(e) => setCantidadesCargar((actual) => ({ ...actual, [fila.id]: e.target.value }))} aria-label={`Agregar existencia de ${fila.nombre} en ${fila.unidad_base}`} placeholder="0" className="w-28 rounded-lg border border-slate-200 px-2 py-2 text-right"/><span className="text-slate-500">{fila.unidad_base}</span></div></td></tr>)}{!ingredientesPendientes.length && <tr><td colSpan={5} className="p-6 text-center text-slate-500">No hay ingredientes requeridos para estos pedidos y fechas.</td></tr>}</tbody></table></div>
+    </section>
+    <section className="order-3 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
       <h3 className="text-lg font-black">Presupuesto de compra por categoría</h3>
       <p className="mt-1 text-sm text-slate-600">Ordenado por gasto estimado con los filtros actuales. No se suman gramos con unidades: la comparación es en quetzales.</p>
       {!gruposCompra.length ? <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No hay cantidades por comprar con estos filtros.</p> : <div className="mt-5 space-y-4" role="img" aria-label="Gráfica de presupuesto por categoría">
@@ -171,7 +226,7 @@ export default function ReporteIngredientes({ ingredientes }: { ingredientes: In
       </div>}
       <p className="mt-4 text-xs text-slate-500">Los precios son referencias guardadas en cada ingrediente, no cotizaciones en tiempo real. Si falta alguno, los totales son parciales.</p>
     </section>
-    <section className="order-3 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+    <section className="order-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
       <h3 className="text-lg font-black">Qué comprar en cada categoría</h3>
       <p className="mt-1 text-sm text-slate-600">Abre los pedidos de cada ingrediente para ver la fecha y la cantidad que requiere cada uno. La reposición del mínimo se muestra aparte.</p>
       <div className="mt-5 space-y-5">{gruposCompra.map((grupo) => <div key={grupo.nombre} className="overflow-hidden rounded-2xl border border-slate-200">
@@ -189,7 +244,7 @@ export default function ReporteIngredientes({ ingredientes }: { ingredientes: In
         })}</div>
       </div>)}</div>
     </section>
-    <section className="order-1 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+    <section className="order-2 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
       <div className="p-6"><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-lg font-black">Lista para comprar</h3><p className="font-bold text-orange-700">{porComprar.length} insumos · {dinero(costoFaltante)}{sinPrecio.length ? " + pendientes de cotizar" : ""}</p></div><p className="mt-1 text-sm text-slate-500">Aquí está primero tu lista práctica; las gráficas y el análisis por categoría quedan abajo.</p>
         <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4"><input aria-label="Buscar ingrediente" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar ingrediente" className="rounded-xl border border-slate-200 p-3" />
           <select aria-label="Filtrar categoría" value={categoria} onChange={(e) => { setCategoria(e.target.value); setSubcategoria("Todas"); }} className="rounded-xl border border-slate-200 bg-white p-3"><option>Todas</option>{categorias.map((opcion) => <option key={opcion}>{opcion}</option>)}</select>
