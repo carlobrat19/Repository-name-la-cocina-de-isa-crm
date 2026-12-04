@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { moneda } from "@/lib/crm";
+import TendenciaProductos, { type DetalleParaTendencia, type PedidoParaTendencia } from "./tendencia-productos";
 
 export type ProductoReporte = { clave: string; producto: string; categoria: string; cantidad: number; venta: number; costo: number };
 type Metrica = "venta" | "ganancia" | "cantidad";
@@ -14,7 +15,7 @@ const metricas: { clave: Metrica; nombre: string; color: string }[] = [
 ];
 const valorProducto = (producto: ProductoReporte, metrica: Metrica) => metrica === "ganancia" ? producto.venta - producto.costo : producto[metrica];
 
-export default function ProductosReportes({ productos }: { productos: ProductoReporte[] }) {
+export default function ProductosReportes({ productos, pedidos, detalles, desde, hasta }: { productos: ProductoReporte[]; pedidos: PedidoParaTendencia[]; detalles: DetalleParaTendencia[]; desde: string; hasta: string }) {
   const [metrica, setMetrica] = useState<Metrica>("venta");
   const [busqueda, setBusqueda] = useState("");
   const [categoria, setCategoria] = useState("Todas");
@@ -50,6 +51,7 @@ export default function ProductosReportes({ productos }: { productos: ProductoRe
       <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-black text-slate-950">Comparación gráfica</h2><p className="mt-1 text-sm text-slate-600">Los 10 productos principales por la medida elegida. La tabla inferior muestra todos.</p></div><div className="flex flex-wrap gap-2" aria-label="Medida de la gráfica">{metricas.map((item) => <button key={item.clave} type="button" onClick={() => setMetrica(item.clave)} aria-pressed={metrica === item.clave} className={`rounded-xl px-3 py-2 text-sm font-bold ${metrica === item.clave ? "bg-slate-950 text-white" : "border border-slate-200 text-slate-700"}`}>{item.nombre}</button>)}</div></div>
       {grafica.length ? <div className="mt-6 h-[440px] w-full"><ResponsiveContainer width="100%" height="100%"><BarChart data={grafica} layout="vertical" margin={{ top: 0, right: 20, bottom: 0, left: 15 }}><CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" tickFormatter={(n: number) => metrica === "cantidad" ? String(n) : `Q${n.toLocaleString("es-GT")}`}/><YAxis dataKey="nombre" type="category" width={175} tick={{ fontSize: 11 }} tickFormatter={(nombre: string) => nombre.length > 25 ? `${nombre.slice(0, 23)}…` : nombre}/><Tooltip formatter={(n) => metrica === "cantidad" ? `${n} unidades` : moneda(Number(n))}/><Bar dataKey="valor" name={metricaActual.nombre} fill={metricaActual.color} radius={[0, 5, 5, 0]}/></BarChart></ResponsiveContainer></div> : <p className="mt-6 text-sm text-slate-500">No hay productos con estos filtros.</p>}
     </section>
+    <TendenciaProductos pedidos={pedidos} detalles={detalles} desde={desde} hasta={hasta}/>
     <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="text-xl font-black text-slate-950">Tabla completa · {ordenados.length} productos</h2>
       <p className="mt-1 text-sm text-slate-600">Ordenada por {metricaActual.nombre.toLocaleLowerCase("es")}. Ganancia bruta = ventas del producto menos costo guardado en el pedido; no descuenta IVA, comisiones, envío ni gastos generales.</p>
