@@ -13,10 +13,10 @@ import ProductosReportes from "./productos";
 import RentabilidadReportes from "./rentabilidad";
 import { rangoMesAnteriorGuatemala } from "@/lib/rangos-fecha";
 
-type Pedido = { id: string; codigo: string | null; cliente: string | null; telefono: string | null; fecha_entrega: string | null; pago_estado: string | null; forma_pago: string | null; total: number | string | null; saldo_pendiente: number | string | null; estado: string | null; vendedor: string | null; canal_origen: string | null; cliente_id: string | null; fecha_creacion: string; fecha_pedido: string | null; requiere_envio: boolean | null; entrega_mensajero: boolean | null; costo_envio: number | string | null; envio_gratis: boolean | null; costo_envio_real: number | string | null; descuento: number | string | null };
+type Pedido = { id: string; codigo: string | null; cliente: string | null; telefono: string | null; fecha_entrega: string | null; fecha_pago_completo: string | null; pago_estado: string | null; forma_pago: string | null; total: number | string | null; saldo_pendiente: number | string | null; estado: string | null; vendedor: string | null; canal_origen: string | null; cliente_id: string | null; fecha_creacion: string; fecha_pedido: string | null; requiere_envio: boolean | null; entrega_mensajero: boolean | null; costo_envio: number | string | null; envio_gratis: boolean | null; costo_envio_real: number | string | null; descuento: number | string | null };
 type Pago = { pedido_id: string | null; monto: number | string | null; fecha: string | null; metodo: string | null };
 type Cliente = { id: string; nombre: string; created_at: string };
-type ProductoDetalle = { pedido_id: string; producto_id: string | null; cantidad: number | string | null; precio: number | string | null; costo: number | string | null; es_cortesia: boolean | null; productos: { nombre: string | null; categoria: string | null } | null };
+type ProductoDetalle = { pedido_id: string; producto_id: string | null; cantidad: number | string | null; precio: number | string | null; costo: number | string | null; desglose_costo: Record<string, number | string> | null; es_cortesia: boolean | null; productos: { nombre: string | null; categoria: string | null } | null };
 type Receta = { producto_id: string | null; rendimiento: number | string | null; iva_pct: number | string | null; comision_canal_pct: number | string | null; receta_ingredientes: { cantidad: number | string | null; ingredientes: { costo_referencia: number | string | null } | null }[] };
 type Ingrediente = { nombre: string; stock_actual: number | string | null; costo_referencia: number | string | null; unidad_base: string };
 type Factura = { estado: string | null; total: number | string | null; emitida_at: string | null; created_at: string };
@@ -64,10 +64,10 @@ export default function ReportesPage() {
   const cargar = useCallback(async () => {
     setCargando(true); setError("");
     const [pedidosRes, pagosRes, clientesRes, detallesRes, ingredientesRes, facturasRes, recetasRes] = await Promise.all([
-      cargarTodasLasPaginas((inicio, fin) => supabase.from("pedidos").select("id,codigo,cliente,telefono,fecha_entrega,pago_estado,forma_pago,total,saldo_pendiente,estado,vendedor,canal_origen,cliente_id,fecha_creacion,fecha_pedido,requiere_envio,entrega_mensajero,costo_envio,envio_gratis,costo_envio_real,descuento").order("fecha_creacion", { ascending: false }).order("id").range(inicio, fin)),
+      cargarTodasLasPaginas((inicio, fin) => supabase.from("pedidos").select("id,codigo,cliente,telefono,fecha_entrega,fecha_pago_completo,pago_estado,forma_pago,total,saldo_pendiente,estado,vendedor,canal_origen,cliente_id,fecha_creacion,fecha_pedido,requiere_envio,entrega_mensajero,costo_envio,envio_gratis,costo_envio_real,descuento").order("fecha_creacion", { ascending: false }).order("id").range(inicio, fin)),
       cargarTodasLasPaginas((inicio, fin) => supabase.from("pagos").select("pedido_id,monto,fecha,metodo").order("fecha", { ascending: false }).order("id").range(inicio, fin)),
       cargarTodasLasPaginas((inicio, fin) => supabase.from("clientes").select("id,nombre,created_at").order("created_at", { ascending: false }).order("id").range(inicio, fin)),
-      cargarTodasLasPaginas((inicio, fin) => supabase.from("pedido_detalle").select("pedido_id,producto_id,cantidad,precio,costo,es_cortesia,productos(nombre,categoria)").order("id").range(inicio, fin)),
+      cargarTodasLasPaginas((inicio, fin) => supabase.from("pedido_detalle").select("pedido_id,producto_id,cantidad,precio,costo,desglose_costo,es_cortesia,productos(nombre,categoria)").order("id").range(inicio, fin)),
       supabase.from("ingredientes").select("nombre,stock_actual,costo_referencia,unidad_base").eq("activo", true).order("nombre"),
       supabase.from("facturas").select("estado,total,emitida_at,created_at").order("created_at", { ascending: false }).limit(2000),
       supabase.from("recetas_estandar").select("producto_id,rendimiento,iva_pct,comision_canal_pct,receta_ingredientes(cantidad,ingredientes(costo_referencia))").eq("activa", true),
