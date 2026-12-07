@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { cargarTodasLasPaginas } from "@/lib/cargar-paginas";
 import TendenciaProductos, { type DetalleParaTendencia } from "./tendencia-productos";
 
-type PedidoTendencia = { id: string; fecha_creacion: string | null; estado: string | null; pago_estado: string | null; total: number | string | null };
+type PedidoTendencia = { id: string; fecha_creacion: string | null; fecha_entrega: string | null; estado: string | null; pago_estado: string | null; total: number | string | null };
 type MovimientoTendencia = { id: string; fecha: string | null; tipo: string | null; categoria: string | null; monto: number | string | null };
 type Mes = { mes: string; generados: number; cancelados: number; entregados: number; pagados: number; montoGenerado: number; montoCancelado: number; montoEntregado: number; montoPagado: number; ingresos: number; gastos: number; neto: number };
 type PedidoProductoAnual = { id: string; fecha_pedido: string | null; fecha_creacion: string | null; fecha_entrega: string | null; fecha_pago_completo: string | null; estado: string | null; pago_estado: string | null; saldo_pendiente: number | string | null };
@@ -20,7 +20,7 @@ const esCancelado = (estado: string | null) => ["cancelado", "anulado"].includes
 const numero = (valor: number | string | null) => Number(valor || 0);
 const formatoEje = (valor: number) => valor >= 1000 ? `${(valor / 1000).toFixed(0)} mil` : String(valor);
 
-export default function TendenciasReportes({ pedidosProductos, detallesProductos, pagosPedidos, onActualizar, cargandoDatos }: { pedidosProductos: PedidoProductoAnual[]; detallesProductos: DetalleParaTendencia[]; pagosPedidos: PagoAnual[]; onActualizar: () => Promise<void>; cargandoDatos: boolean }) {
+export default function TendenciasReportes({ pedidosProductos, detallesProductos, pagosPedidos, entregaDesde, entregaHasta, onActualizar, cargandoDatos }: { pedidosProductos: PedidoProductoAnual[]; detallesProductos: DetalleParaTendencia[]; pagosPedidos: PagoAnual[]; entregaDesde: string; entregaHasta: string; onActualizar: () => Promise<void>; cargandoDatos: boolean }) {
   const [anio, setAnio] = useState(() => new Date().getFullYear());
   const [mesDetalle, setMesDetalle] = useState(() => new Date().getMonth());
   const [medidaComercial, setMedidaComercial] = useState<"capital" | "unidades" | "porcentaje">("capital");
@@ -34,7 +34,7 @@ export default function TendenciasReportes({ pedidosProductos, detallesProductos
     const inicio = `${anio}-01-01`;
     const fin = `${anio + 1}-01-01`;
     const [pedidosRes, movimientosRes] = await Promise.all([
-      cargarTodasLasPaginas((desde, hasta) => supabase.from("pedidos").select("id,fecha_creacion,estado,pago_estado,total").gte("fecha_creacion", inicio).lt("fecha_creacion", fin).order("fecha_creacion").order("id").range(desde, hasta)),
+      cargarTodasLasPaginas((desde, hasta) => supabase.from("pedidos").select("id,fecha_creacion,fecha_entrega,estado,pago_estado,total").gte("fecha_creacion", inicio).lt("fecha_creacion", fin).order("fecha_creacion").order("id").range(desde, hasta)),
       cargarTodasLasPaginas((desde, hasta) => supabase.from("movimientos_caja").select("id,fecha,tipo,categoria,monto").gte("fecha", inicio).lt("fecha", fin).order("fecha").order("id").range(desde, hasta)),
     ]);
     if (pedidosRes.error || movimientosRes.error) setError(`No se pudieron cargar las tendencias: ${(pedidosRes.error || movimientosRes.error)?.message}`);
@@ -48,6 +48,8 @@ export default function TendenciasReportes({ pedidosProductos, detallesProductos
   const meses = useMemo(() => {
     const resultado: Mes[] = nombresMes.map((mes) => ({ mes, generados: 0, cancelados: 0, entregados: 0, pagados: 0, montoGenerado: 0, montoCancelado: 0, montoEntregado: 0, montoPagado: 0, ingresos: 0, gastos: 0, neto: 0 }));
     for (const pedido of pedidos) {
+      const entrega = (pedido.fecha_entrega || "").slice(0, 10);
+      if ((entregaDesde || entregaHasta) && (!entrega || (entregaDesde && entrega < entregaDesde) || (entregaHasta && entrega > entregaHasta))) continue;
       const indice = Number(pedido.fecha_creacion?.slice(5, 7)) - 1;
       if (!resultado[indice]) continue;
       const mes = resultado[indice]; const monto = numero(pedido.total);
@@ -64,7 +66,7 @@ export default function TendenciasReportes({ pedidosProductos, detallesProductos
     }
     resultado.forEach((mes) => { mes.neto = mes.ingresos - mes.gastos; });
     return resultado;
-  }, [pedidos, movimientos]);
+  }, [pedidos, movimientos, entregaDesde, entregaHasta]);
 
   const pedidosComerciales = useMemo(() => pedidosProductos.filter((pedido) => !esCancelado(pedido.estado)), [pedidosProductos]);
   const mesesComerciales = useMemo(() => {
@@ -128,7 +130,7 @@ export default function TendenciasReportes({ pedidosProductos, detallesProductos
   const total = meses.reduce((actual, mes) => ({ generados: actual.generados + mes.generados, cancelados: actual.cancelados + mes.cancelados, entregados: actual.entregados + mes.entregados, pagados: actual.pagados + mes.pagados, montoGenerado: actual.montoGenerado + mes.montoGenerado, montoCancelado: actual.montoCancelado + mes.montoCancelado, montoEntregado: actual.montoEntregado + mes.montoEntregado, montoPagado: actual.montoPagado + mes.montoPagado }), { generados: 0, cancelados: 0, entregados: 0, pagados: 0, montoGenerado: 0, montoCancelado: 0, montoEntregado: 0, montoPagado: 0 });
 
   return <div className="space-y-6">
-    <section className="flex flex-wrap items-end justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><div><h2 className="text-xl font-black text-slate-950">Tendencias anuales</h2><p className="mt-1 text-sm text-slate-600">Los 12 meses se muestran aunque todavía no haya movimientos.</p></div><div className="flex items-center gap-2"><label htmlFor="anio-tendencias" className="text-sm font-bold text-slate-700">Año</label><input id="anio-tendencias" type="number" min="2020" max="2100" value={anio} onChange={(event) => { const valor = Number(event.target.value); if (valor >= 2020 && valor <= 2100) setAnio(valor); }} className="w-28 rounded-xl border border-slate-200 px-3 py-2 text-sm"/><button type="button" onClick={() => void Promise.all([cargar(), onActualizar()])} disabled={cargando || cargandoDatos} className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{cargando || cargandoDatos ? "Cargando…" : "Actualizar"}</button></div></section>
+    <section className="flex flex-wrap items-end justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><div><h2 className="text-xl font-black text-slate-950">Tendencias anuales</h2><p className="mt-1 text-sm text-slate-600">Los 12 meses se muestran aunque todavía no haya movimientos. El filtro de entrega aplica a pedidos y productos; ingresos y gastos conservan la fecha del movimiento.</p></div><div className="flex items-center gap-2"><label htmlFor="anio-tendencias" className="text-sm font-bold text-slate-700">Año</label><input id="anio-tendencias" type="number" min="2020" max="2100" value={anio} onChange={(event) => { const valor = Number(event.target.value); if (valor >= 2020 && valor <= 2100) setAnio(valor); }} className="w-28 rounded-xl border border-slate-200 px-3 py-2 text-sm"/><button type="button" onClick={() => void Promise.all([cargar(), onActualizar()])} disabled={cargando || cargandoDatos} className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">{cargando || cargandoDatos ? "Cargando…" : "Actualizar"}</button></div></section>
     {cargandoDatos && <p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-800">Cargando ventas, cobros y productos…</p>}
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
     <TendenciaProductos pedidos={pedidosComerciales} detalles={detallesProductos} desde={`${anio}-01-01`} hasta={`${anio}-12-31`}/>
