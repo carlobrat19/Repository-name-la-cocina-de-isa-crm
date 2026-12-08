@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { registrarMensajesMeta } from "@/lib/meta-webhook";
 
 export const runtime = "nodejs";
 
@@ -32,18 +33,30 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Firma inválida" }, { status: 401 });
   }
 
-  const payload = JSON.parse(rawBody) as unknown;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawBody) as unknown;
+  } catch {
+    return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
+  }
   const admin = getSupabaseAdmin();
   if (!admin) {
     return NextResponse.json({ error: "Falta configurar SUPABASE_SERVICE_ROLE_KEY" }, { status: 503 });
   }
 
-  const { error } = await admin.from("integration_events").insert({
+  const { data: evento, error } = await admin.from("integration_events").insert({
     proveedor: "Meta",
     tipo: "webhook",
     payload,
-  });
+  }).select("id").single();
 
   if (error) return NextResponse.json({ error: "No fue posible guardar el evento" }, { status: 500 });
+  try {
+    await registrarMensajesMeta(payload);
+    if (evento) await admin.from("integration_events").update({ procesado: true }).eq("id", evento.id);
+  } catch (processingError) {
+    console.error("Falló el procesamiento del webhook de Meta", processingError);
+    return NextResponse.json({ error: "El evento se guardó, pero no se procesó" }, { status: 500 });
+  }
   return NextResponse.json({ received: true });
 }
