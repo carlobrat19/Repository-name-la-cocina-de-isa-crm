@@ -196,6 +196,8 @@ export default function ListaPedidosPage() {
   const [hasta, setHasta] = useState("");
   const [creadoDesde, setCreadoDesde] = useState("");
   const [creadoHasta, setCreadoHasta] = useState("");
+  const [tomaDesde, setTomaDesde] = useState("");
+  const [tomaHasta, setTomaHasta] = useState("");
   const [sinFechaEntrega, setSinFechaEntrega] = useState(false);
   const [vista, setVista] = useState<"tarjetas" | "tabla" | "pipeline">("tarjetas");
   const [eliminandoId, setEliminandoId] = useState<string | null>(null);
@@ -259,9 +261,11 @@ export default function ListaPedidosPage() {
       const coincideFecha = sinFechaEntrega ? !fecha : (!desde || fecha >= desde) && (!hasta || fecha <= hasta);
       const fechaCreacion = pedido.fecha_creacion?.slice(0, 10) || "";
       const coincideCreacion = (!creadoDesde || fechaCreacion >= creadoDesde) && (!creadoHasta || fechaCreacion <= creadoHasta);
-      return coincideTexto && coincideProducto && coincideEstado && coincidePago && coincideVendedor && coincideEnvio && coincideTipoEntrega && coincideFecha && coincideCreacion;
+      const fechaToma = pedido.fecha_pedido?.slice(0, 10) || "";
+      const coincideToma = (!tomaDesde || fechaToma >= tomaDesde) && (!tomaHasta || fechaToma <= tomaHasta);
+      return coincideTexto && coincideProducto && coincideEstado && coincidePago && coincideVendedor && coincideEnvio && coincideTipoEntrega && coincideFecha && coincideCreacion && coincideToma;
     });
-  }, [pedidos, detallesPorPedido, productosPorId, busqueda, productoFiltro, estado, pago, vendedor, envio, tipoEntrega, desde, hasta, creadoDesde, creadoHasta, sinFechaEntrega]);
+  }, [pedidos, detallesPorPedido, productosPorId, busqueda, productoFiltro, estado, pago, vendedor, envio, tipoEntrega, desde, hasta, creadoDesde, creadoHasta, tomaDesde, tomaHasta, sinFechaEntrega]);
   const pedidosPipeline = useMemo(() => [...pedidosFiltrados].sort((a, b) =>
     (a.fecha_entrega || "9999-12-31").localeCompare(b.fecha_entrega || "9999-12-31") || (a.codigo || "").localeCompare(b.codigo || "")), [pedidosFiltrados]);
 
@@ -279,29 +283,28 @@ export default function ListaPedidosPage() {
     };
   }, [pedidosFiltrados, detallesPorPedido]);
 
-  const hayFiltros = Boolean(busqueda || productoFiltro !== "Todos" || estado !== "Todos" || pago !== "Todos" || vendedor !== "Todos" || envio !== "Todos" || tipoEntrega !== "Todos" || desde || hasta || creadoDesde || creadoHasta || sinFechaEntrega);
-  const limpiarFiltros = () => { setBusqueda(""); setProductoFiltro("Todos"); setEstado("Todos"); setPago("Todos"); setVendedor("Todos"); setEnvio("Todos"); setTipoEntrega("Todos"); setDesde(""); setHasta(""); setCreadoDesde(""); setCreadoHasta(""); setSinFechaEntrega(false); };
+  const hayFiltros = Boolean(busqueda || productoFiltro !== "Todos" || estado !== "Todos" || pago !== "Todos" || vendedor !== "Todos" || envio !== "Todos" || tipoEntrega !== "Todos" || desde || hasta || creadoDesde || creadoHasta || tomaDesde || tomaHasta || sinFechaEntrega);
+  const limpiarFiltros = () => { setBusqueda(""); setProductoFiltro("Todos"); setEstado("Todos"); setPago("Todos"); setVendedor("Todos"); setEnvio("Todos"); setTipoEntrega("Todos"); setDesde(""); setHasta(""); setCreadoDesde(""); setCreadoHasta(""); setTomaDesde(""); setTomaHasta(""); setSinFechaEntrega(false); };
+  const filtrarToma = (inicio: string, fin: string) => {
+    setTomaDesde(inicio); setTomaHasta(fin);
+    setCreadoDesde(""); setCreadoHasta("");
+    setDesde(""); setHasta(""); setSinFechaEntrega(false);
+  };
   const filtrarPeriodo = (dias: number) => {
     const hoy = new Date(`${fechaHoyGuatemala()}T12:00:00Z`);
     const inicio = new Date(hoy);
     inicio.setUTCDate(hoy.getUTCDate() - dias);
-    setDesde(inicio.toISOString().slice(0, 10));
-    setHasta(hoy.toISOString().slice(0, 10));
-    setSinFechaEntrega(false);
+    filtrarToma(inicio.toISOString().slice(0, 10), hoy.toISOString().slice(0, 10));
   };
   const filtrarMesActual = () => {
     const [anio, mes] = fechaHoyGuatemala().split("-").map(Number);
-    setDesde(`${anio}-${String(mes).padStart(2, "0")}-01`);
-    setHasta(`${anio}-${String(mes).padStart(2, "0")}-${String(new Date(anio, mes, 0).getDate()).padStart(2, "0")}`);
-    setSinFechaEntrega(false);
+    filtrarToma(`${anio}-${String(mes).padStart(2, "0")}-01`, `${anio}-${String(mes).padStart(2, "0")}-${String(new Date(anio, mes, 0).getDate()).padStart(2, "0")}`);
   };
   const filtrarMesAnterior = () => {
     const [anio, mes] = fechaHoyGuatemala().split("-").map(Number);
     const anterior = new Date(Date.UTC(anio, mes - 2, 1));
     const anioAnterior = anterior.getUTCFullYear(); const mesAnterior = anterior.getUTCMonth() + 1;
-    setDesde(`${anioAnterior}-${String(mesAnterior).padStart(2, "0")}-01`);
-    setHasta(`${anioAnterior}-${String(mesAnterior).padStart(2, "0")}-${String(new Date(Date.UTC(anioAnterior, mesAnterior, 0)).getUTCDate()).padStart(2, "0")}`);
-    setSinFechaEntrega(false);
+    filtrarToma(`${anioAnterior}-${String(mesAnterior).padStart(2, "0")}-01`, `${anioAnterior}-${String(mesAnterior).padStart(2, "0")}-${String(new Date(Date.UTC(anioAnterior, mesAnterior, 0)).getUTCDate()).padStart(2, "0")}`);
   };
 
   function descargarPedidos() {
@@ -398,9 +401,9 @@ export default function ListaPedidosPage() {
 
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2"><div className="rounded-lg bg-orange-50 p-2 text-orange-600"><SlidersHorizontal className="h-4 w-4" /></div><div><h2 className="text-sm font-bold text-slate-900">Filtros inteligentes</h2><p className="text-xs text-slate-500">Combina fecha de creación y fecha de entrega; los accesos rápidos filtran entregas.</p></div></div>
+            <div className="flex items-center gap-2"><div className="rounded-lg bg-orange-50 p-2 text-orange-600"><SlidersHorizontal className="h-4 w-4" /></div><div><h2 className="text-sm font-bold text-slate-900">Filtros inteligentes</h2><p className="text-xs text-slate-500">Los accesos rápidos usan la fecha de toma del pedido. Los rangos manuales se pueden combinar.</p></div></div>
             <div className="flex flex-wrap gap-2">
-              <span className="self-center text-xs font-bold text-slate-500">Entrega:</span>
+              <span className="self-center text-xs font-bold text-slate-500">Toma del pedido:</span>
               <button onClick={() => filtrarPeriodo(0)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">Hoy</button>
               <button onClick={() => filtrarPeriodo(6)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">7 días</button>
               <button onClick={() => filtrarPeriodo(29)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">30 días</button>
@@ -419,7 +422,9 @@ export default function ListaPedidosPage() {
             <select value={tipoEntrega} onChange={(event) => setTipoEntrega(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todas las entregas</option><option>Mensajería externa</option><option>Nuestro equipo</option><option>Recoger en tienda</option></select>
             <select value={productoFiltro} onChange={(event) => setProductoFiltro(event.target.value)} aria-label="Filtrar por producto" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todos los productos</option>{productosEnPedidos.map((producto) => <option key={producto.id} value={producto.id}>{producto.nombre || "Producto sin nombre"}</option>)}</select>
           </div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <label className="text-xs font-bold text-slate-600">Toma del pedido · desde<input type="date" value={tomaDesde} onChange={(event) => setTomaDesde(event.target.value)} aria-label="Toma del pedido desde" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
+            <label className="text-xs font-bold text-slate-600">Toma del pedido · hasta<input type="date" value={tomaHasta} onChange={(event) => setTomaHasta(event.target.value)} aria-label="Toma del pedido hasta" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
             <label className="text-xs font-bold text-slate-600">Creación · desde<input type="date" value={creadoDesde} onChange={(event) => setCreadoDesde(event.target.value)} aria-label="Creación desde" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
             <label className="text-xs font-bold text-slate-600">Creación · hasta<input type="date" value={creadoHasta} onChange={(event) => setCreadoHasta(event.target.value)} aria-label="Creación hasta" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
             <label className="text-xs font-bold text-slate-600">Entrega · desde<input type="date" value={desde} onChange={(event) => { setDesde(event.target.value); setSinFechaEntrega(false); }} aria-label="Entrega desde" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>

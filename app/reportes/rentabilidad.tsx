@@ -17,7 +17,10 @@ type Perfil = { tipo: string; base: number; merma: number; otros: number; prepar
 type Totales = { venta: number; costoHistorico: number; unidades: number; unidadesCubiertas: number; base: number; merma: number; otros: number; preparacion: number; completo: number; iva: number; comision: number; gananciaBase: number; gananciaCompleta: number; ventaCubierta: number; lineasSinPerfil: number; lineasConFoto: number; lineasEstimadas: number };
 type Fila = Totales & { clave: string; nombre: string; tipo: string; mermaPct: number | null; preparacionPct: number | null; ivaPct: number | null };
 
-const numero = (valor: number | string | null | undefined) => Number(valor || 0);
+const numero = (valor: number | string | null | undefined) => {
+  const convertido = Number(valor ?? 0);
+  return Number.isFinite(convertido) ? convertido : 0;
+};
 const vacio = (): Totales => ({ venta: 0, costoHistorico: 0, unidades: 0, unidadesCubiertas: 0, base: 0, merma: 0, otros: 0, preparacion: 0, completo: 0, iva: 0, comision: 0, gananciaBase: 0, gananciaCompleta: 0, ventaCubierta: 0, lineasSinPerfil: 0, lineasConFoto: 0, lineasEstimadas: 0 });
 const sumar = (total: Totales, fila: Totales) => { for (const clave of Object.keys(total) as (keyof Totales)[]) total[clave] += fila[clave]; return total; };
 const meses = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -126,6 +129,12 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
         fila.gananciaCompleta = venta - fila.iva - fila.comision - fila.completo;
       } else fila.lineasSinPerfil = 1;
       const actual = porProducto.get(clave) || { clave, nombre, tipo: perfil?.tipo || "Sin desglose actual", mermaPct: perfil?.mermaPct ?? null, preparacionPct: perfil?.preparacionPct ?? null, ivaPct: perfil?.ivaPct ?? null, ...vacio() };
+      // Una foto antigua puede no traer porcentajes; nunca mostrar NaN% como si fuera un dato.
+      if (perfil && !foto && actual.lineasConFoto === 0) {
+        actual.mermaPct = perfil.mermaPct;
+        actual.preparacionPct = perfil.preparacionPct;
+        actual.ivaPct = perfil.ivaPct;
+      }
       sumar(actual, fila); porProducto.set(clave, actual); sumar(porMes[mesIndice], fila);
     }
     const filas = [...porProducto.values()].sort((a, b) => b.venta - a.venta);
@@ -143,7 +152,7 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
     pctMargen: fila.ventaCubierta > fila.iva ? fila.gananciaCompleta / (fila.ventaCubierta - fila.iva) * 100 : 0,
   }));
 
-  return <div className="space-y-5">
+  return <div className="min-w-0 space-y-5" translate="no">
     <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-xl font-black text-slate-950">Desglose de rentabilidad</h2><p className="mt-1 text-sm text-slate-600">Las ventas nuevas conservan una foto de ingredientes, merma, preparación, IVA y comisión. Para ventas antiguas sin foto se muestra una estimación con la receta vigente.</p><div className="mt-4 flex flex-wrap gap-3"><label className="text-sm font-bold text-slate-700">Año <select value={anio} onChange={(event) => setAnio(Number(event.target.value))} className="ml-2 rounded-xl border border-slate-200 bg-white px-3 py-2">{anios.map((valor) => <option key={valor}>{valor}</option>)}</select></label><label className="text-sm font-bold text-slate-700">Mes <select value={mes} onChange={(event) => setMes(event.target.value)} className="ml-2 rounded-xl border border-slate-200 bg-white px-3 py-2"><option value="todos">Todo el año</option>{meses.map((nombre, indice) => <option key={nombre} value={indice}>{nombre}</option>)}</select></label><label className="text-sm font-bold text-slate-700">Producto <select value={producto} onChange={(event) => setProducto(event.target.value)} className="ml-2 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2"><option value="todos">Todos los productos</option>{resultado.opciones.map(([clave, nombre]) => <option key={clave} value={clave}>{nombre}</option>)}</select></label><button type="button" onClick={() => void cargar()} disabled={cargando} className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold disabled:opacity-50">{cargando ? "Cargando…" : "Actualizar costos"}</button></div></section>
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
     {cargando && <p role="status" className="rounded-xl bg-blue-50 p-4 text-sm text-blue-800">Cargando recetas y costos actuales…</p>}
