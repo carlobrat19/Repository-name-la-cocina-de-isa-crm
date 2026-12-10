@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
-  CalendarDays,
   ChevronRight,
   CircleDollarSign,
   Download,
@@ -35,6 +34,7 @@ type Pedido = {
   municipio_entrega?: string | null;
   zona_entrega?: string | null;
   fecha_pedido?: string | null;
+  fecha_creacion?: string | null;
   fecha_entrega?: string | null;
   estado?: string | null;
   pago_estado?: string | null;
@@ -194,6 +194,8 @@ export default function ListaPedidosPage() {
   const [productoFiltro, setProductoFiltro] = useState("Todos");
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
+  const [creadoDesde, setCreadoDesde] = useState("");
+  const [creadoHasta, setCreadoHasta] = useState("");
   const [sinFechaEntrega, setSinFechaEntrega] = useState(false);
   const [vista, setVista] = useState<"tarjetas" | "tabla" | "pipeline">("tarjetas");
   const [eliminandoId, setEliminandoId] = useState<string | null>(null);
@@ -255,9 +257,11 @@ export default function ListaPedidosPage() {
       const coincideTipoEntrega = tipoEntrega === "Todos" || (tipoEntrega === "Mensajería externa" ? pedido.requiere_envio && pedido.entrega_mensajero : tipoEntrega === "Nuestro equipo" ? pedido.requiere_envio && !pedido.entrega_mensajero : !pedido.requiere_envio);
       const fecha = pedido.fecha_entrega?.slice(0, 10) || "";
       const coincideFecha = sinFechaEntrega ? !fecha : (!desde || fecha >= desde) && (!hasta || fecha <= hasta);
-      return coincideTexto && coincideProducto && coincideEstado && coincidePago && coincideVendedor && coincideEnvio && coincideTipoEntrega && coincideFecha;
+      const fechaCreacion = pedido.fecha_creacion?.slice(0, 10) || "";
+      const coincideCreacion = (!creadoDesde || fechaCreacion >= creadoDesde) && (!creadoHasta || fechaCreacion <= creadoHasta);
+      return coincideTexto && coincideProducto && coincideEstado && coincidePago && coincideVendedor && coincideEnvio && coincideTipoEntrega && coincideFecha && coincideCreacion;
     });
-  }, [pedidos, detallesPorPedido, productosPorId, busqueda, productoFiltro, estado, pago, vendedor, envio, tipoEntrega, desde, hasta, sinFechaEntrega]);
+  }, [pedidos, detallesPorPedido, productosPorId, busqueda, productoFiltro, estado, pago, vendedor, envio, tipoEntrega, desde, hasta, creadoDesde, creadoHasta, sinFechaEntrega]);
   const pedidosPipeline = useMemo(() => [...pedidosFiltrados].sort((a, b) =>
     (a.fecha_entrega || "9999-12-31").localeCompare(b.fecha_entrega || "9999-12-31") || (a.codigo || "").localeCompare(b.codigo || "")), [pedidosFiltrados]);
 
@@ -275,8 +279,8 @@ export default function ListaPedidosPage() {
     };
   }, [pedidosFiltrados, detallesPorPedido]);
 
-  const hayFiltros = Boolean(busqueda || productoFiltro !== "Todos" || estado !== "Todos" || pago !== "Todos" || vendedor !== "Todos" || envio !== "Todos" || tipoEntrega !== "Todos" || desde || hasta || sinFechaEntrega);
-  const limpiarFiltros = () => { setBusqueda(""); setProductoFiltro("Todos"); setEstado("Todos"); setPago("Todos"); setVendedor("Todos"); setEnvio("Todos"); setTipoEntrega("Todos"); setDesde(""); setHasta(""); setSinFechaEntrega(false); };
+  const hayFiltros = Boolean(busqueda || productoFiltro !== "Todos" || estado !== "Todos" || pago !== "Todos" || vendedor !== "Todos" || envio !== "Todos" || tipoEntrega !== "Todos" || desde || hasta || creadoDesde || creadoHasta || sinFechaEntrega);
+  const limpiarFiltros = () => { setBusqueda(""); setProductoFiltro("Todos"); setEstado("Todos"); setPago("Todos"); setVendedor("Todos"); setEnvio("Todos"); setTipoEntrega("Todos"); setDesde(""); setHasta(""); setCreadoDesde(""); setCreadoHasta(""); setSinFechaEntrega(false); };
   const filtrarPeriodo = (dias: number) => {
     const hoy = new Date(`${fechaHoyGuatemala()}T12:00:00Z`);
     const inicio = new Date(hoy);
@@ -306,6 +310,7 @@ export default function ListaPedidosPage() {
       "Cliente": pedido.cliente || "",
       "Teléfono": pedido.telefono || "",
       "Fecha pedido": pedido.fecha_pedido?.slice(0, 10) || "",
+      "Fecha de creación": pedido.fecha_creacion?.slice(0, 10) || "",
       "Fecha entrega": pedido.fecha_entrega?.slice(0, 10) || "",
       "Estado pedido": pedido.estado || "",
       "Estado pago": pedido.pago_estado || "",
@@ -380,7 +385,7 @@ export default function ListaPedidosPage() {
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
           {[
             ["Pedidos visibles", `${pedidosFiltrados.length}`, PackageCheck, "text-slate-900 bg-white"],
-            ["Total de ventas", formatMoney(resumen.total), CircleDollarSign, "text-emerald-700 bg-emerald-50"],
+            ["Total de pedidos filtrados · no cobrado", formatMoney(resumen.total), CircleDollarSign, "text-emerald-700 bg-emerald-50"],
             ["Pendientes de gestión", `${resumen.pendientes}`, ChefHat, "text-amber-700 bg-amber-50"],
             ["Pendiente de cobro", formatMoney(resumen.porCobrar), Truck, "text-sky-700 bg-sky-50"],
             ["Por mensajería", `${resumen.mensajeria}`, Truck, "text-violet-700 bg-violet-50"],
@@ -393,8 +398,9 @@ export default function ListaPedidosPage() {
 
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2"><div className="rounded-lg bg-orange-50 p-2 text-orange-600"><SlidersHorizontal className="h-4 w-4" /></div><div><h2 className="text-sm font-bold text-slate-900">Filtros inteligentes</h2><p className="text-xs text-slate-500">Combina criterios para encontrar cualquier pedido.</p></div></div>
+            <div className="flex items-center gap-2"><div className="rounded-lg bg-orange-50 p-2 text-orange-600"><SlidersHorizontal className="h-4 w-4" /></div><div><h2 className="text-sm font-bold text-slate-900">Filtros inteligentes</h2><p className="text-xs text-slate-500">Combina fecha de creación y fecha de entrega; los accesos rápidos filtran entregas.</p></div></div>
             <div className="flex flex-wrap gap-2">
+              <span className="self-center text-xs font-bold text-slate-500">Entrega:</span>
               <button onClick={() => filtrarPeriodo(0)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">Hoy</button>
               <button onClick={() => filtrarPeriodo(6)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">7 días</button>
               <button onClick={() => filtrarPeriodo(29)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-700">30 días</button>
@@ -412,8 +418,12 @@ export default function ListaPedidosPage() {
             <select value={envio} onChange={(event) => setEnvio(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos los envíos</option><option>Con envío</option><option>Sin envío</option></select>
             <select value={tipoEntrega} onChange={(event) => setTipoEntrega(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todas las entregas</option><option>Mensajería externa</option><option>Nuestro equipo</option><option>Recoger en tienda</option></select>
             <select value={productoFiltro} onChange={(event) => setProductoFiltro(event.target.value)} aria-label="Filtrar por producto" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todos los productos</option>{productosEnPedidos.map((producto) => <option key={producto.id} value={producto.id}>{producto.nombre || "Producto sin nombre"}</option>)}</select>
-            <label className="relative"><CalendarDays className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" /><input type="date" value={desde} onChange={(event) => { setDesde(event.target.value); setSinFechaEntrega(false); }} aria-label="Entrega desde" className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-700 outline-none focus:border-orange-400" /></label>
-            <label className="relative"><CalendarDays className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" /><input type="date" value={hasta} onChange={(event) => { setHasta(event.target.value); setSinFechaEntrega(false); }} aria-label="Entrega hasta" className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-700 outline-none focus:border-orange-400" /></label>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="text-xs font-bold text-slate-600">Creación · desde<input type="date" value={creadoDesde} onChange={(event) => setCreadoDesde(event.target.value)} aria-label="Creación desde" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
+            <label className="text-xs font-bold text-slate-600">Creación · hasta<input type="date" value={creadoHasta} onChange={(event) => setCreadoHasta(event.target.value)} aria-label="Creación hasta" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
+            <label className="text-xs font-bold text-slate-600">Entrega · desde<input type="date" value={desde} onChange={(event) => { setDesde(event.target.value); setSinFechaEntrega(false); }} aria-label="Entrega desde" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
+            <label className="text-xs font-bold text-slate-600">Entrega · hasta<input type="date" value={hasta} onChange={(event) => { setHasta(event.target.value); setSinFechaEntrega(false); }} aria-label="Entrega hasta" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400" /></label>
           </div>
         </section>
 
