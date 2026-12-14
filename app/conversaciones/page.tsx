@@ -291,6 +291,40 @@ export default function ConversacionesPage() {
     // cargarCotizaciones se mantiene estable para el ciclo de la conversación.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seleccionada, cargarDetalle]);
+  const seleccionadaId = seleccionada?.id;
+  useEffect(() => {
+    let consultando = false;
+    const actualizar = async () => {
+      if (document.visibilityState !== "visible" || consultando) return;
+      consultando = true;
+      try {
+        const [lista, detalle] = await Promise.all([
+          supabase
+            .from("conversaciones")
+            .select("id,canal,ultimo_mensaje,ultimo_mensaje_at,estado,cliente_id,responsable_id,prioridad,proxima_accion_at,lead_id,clientes(id,nombre,telefono,email,nit,razon_social,direccion),leads(id,estado,campana,responsable_id,valor_estimado,ultima_actividad_at)")
+            .order("ultimo_mensaje_at", { ascending: false, nullsFirst: false }),
+          seleccionadaId
+            ? supabase.from("mensajes")
+                .select("id,direccion,contenido,enviado_at,estado_envio")
+                .eq("conversacion_id", seleccionadaId)
+                .order("enviado_at")
+            : Promise.resolve(null),
+        ]);
+        if (!lista.error) setConversaciones((lista.data || []) as unknown as Conversacion[]);
+        if (detalle && !detalle.error) setMensajes((detalle.data || []) as Mensaje[]);
+      } catch {
+        // Una caída temporal de red no debe cerrar la bandeja ni borrar mensajes ya cargados.
+      } finally {
+        consultando = false;
+      }
+    };
+    const intervalo = window.setInterval(() => void actualizar(), 3000);
+    document.addEventListener("visibilitychange", actualizar);
+    return () => {
+      window.clearInterval(intervalo);
+      document.removeEventListener("visibilitychange", actualizar);
+    };
+  }, [seleccionadaId]);
   const visibles = useMemo(
     () =>
       conversaciones.filter((item) =>
@@ -738,7 +772,7 @@ export default function ConversacionesPage() {
             Conversaciones
           </h1>
           <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-            Atiende, cotiza y prepara pedidos. Los mensajes son borradores internos hasta conectar Meta.
+            Atiende, cotiza y prepara pedidos. En esta vista de prueba puedes enviar a tu número autorizado; «Guardar borrador» sigue siendo interno.
           </p>
         </div>
         <button
@@ -826,7 +860,7 @@ export default function ConversacionesPage() {
         <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Abiertas</p><p className="text-xl font-black text-slate-950">{abiertas}</p></div>
         <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Sin asesor</p><p className="text-xl font-black text-orange-600">{sinAsignar}</p></div>
         <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Por calificar</p><p className="text-xl font-black text-slate-950">{porCalificar}</p></div>
-        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Canales</p><p className="truncate text-xs font-bold text-slate-700">{CANALES.filter((canal) => conversaciones.some((item) => item.canal === canal)).join(" · ") || "Sin registros"}</p><p className="text-[10px] text-slate-500">Registros manuales; Meta sin conectar</p></div>
+        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm"><p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Canales</p><p className="truncate text-xs font-bold text-slate-700">{CANALES.filter((canal) => conversaciones.some((item) => item.canal === canal)).join(" · ") || "Sin registros"}</p><p className="text-[10px] text-slate-500">WhatsApp de prueba conectado · actualización cada 3 s</p></div>
       </div>
       <div className="mb-3 grid grid-cols-3 gap-2 lg:hidden" role="tablist" aria-label="Vistas de conversaciones">
         {(["lista", "chat", "detalle"] as const).map((vista) => <button key={vista} type="button" role="tab" aria-selected={vistaMovil === vista} onClick={() => setVistaMovil(vista)} className={`rounded-xl px-2 py-2.5 text-xs font-bold ${vistaMovil === vista ? "bg-slate-950 text-white" : "border border-slate-200 bg-white text-slate-700"}`}>{vista === "lista" ? "Conversaciones" : vista === "chat" ? "Chat" : "Detalles"}</button>)}
