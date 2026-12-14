@@ -147,6 +147,8 @@ export default function ConversacionesPage() {
     [error, setError] = useState(""),
     [aviso, setAviso] = useState(""),
     [nuevoAbierto, setNuevoAbierto] = useState(false);
+  const [enviandoPrueba, setEnviandoPrueba] = useState(false);
+  const [solicitudPrueba, setSolicitudPrueba] = useState<{ conversacionId: string; contenido: string; id: string } | null>(null);
   const [nuevo, setNuevo] = useState({
     nombre: "",
     telefono: "",
@@ -469,6 +471,32 @@ export default function ConversacionesPage() {
     await cargar();
     await cargarDetalle(seleccionada);
     setAviso("Borrador interno guardado. No se envió al cliente.");
+  }
+  async function enviarPruebaWhatsApp() {
+    if (!seleccionada || seleccionada.canal !== "WhatsApp" || !texto.trim() || enviandoPrueba) return;
+    setError("");
+    setAviso("");
+    setEnviandoPrueba(true);
+    const contenido = texto.trim();
+    const solicitudId = solicitudPrueba?.conversacionId === seleccionada.id && solicitudPrueba.contenido === contenido
+      ? solicitudPrueba.id : crypto.randomUUID();
+    setSolicitudPrueba({ conversacionId: seleccionada.id, contenido, id: solicitudId });
+    try {
+      const { data: resultado, error: envioError } = await supabase.functions.invoke("meta-isa-send-test", {
+        body: { conversacionId: seleccionada.id, contenido, solicitudId },
+      });
+      if (envioError || !resultado?.enviado) throw new Error(resultado?.error || envioError?.message || "No se confirmó el envío.");
+      setTexto("");
+      setSolicitudPrueba(null);
+      await cargar();
+      await cargarDetalle(seleccionada);
+      setAviso("Meta confirmó el envío desde el número de prueba.");
+    } catch (causa) {
+      setError(causa instanceof Error ? causa.message : "No se confirmó el envío de prueba.");
+      await cargarDetalle(seleccionada);
+    } finally {
+      setEnviandoPrueba(false);
+    }
   }
   async function guardarNota(event: FormEvent) {
     event.preventDefault();
@@ -936,9 +964,10 @@ export default function ConversacionesPage() {
                 {mostrarEnlace && <div className="flex gap-2"><input type="url" value={urlAdjunto} onChange={(event) => setUrlAdjunto(event.target.value)} placeholder="https://..." aria-label="Enlace para incluir" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm" /><button type="button" onClick={agregarEnlace} className="rounded-lg bg-slate-900 px-3 text-xs font-bold text-white">Agregar</button></div>}
                 <div className="flex gap-2">
                   <textarea value={texto} onChange={(event) => setTexto(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void enviar(); } }} rows={2} placeholder="Redacta una respuesta interna…" aria-label="Borrador de respuesta" className="min-w-0 flex-1 resize-y rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-orange-400" />
-                  <button type="button" onClick={() => void enviar()} disabled={!texto.trim()} className="inline-flex items-center gap-2 self-end rounded-xl bg-slate-950 px-4 py-3 text-xs font-bold text-white disabled:opacity-40"><Send size={16} /> Guardar borrador</button>
+                  <button type="button" onClick={() => void enviar()} disabled={!texto.trim() || enviandoPrueba} className="inline-flex items-center gap-2 self-end rounded-xl bg-slate-950 px-4 py-3 text-xs font-bold text-white disabled:opacity-40"><Send size={16} /> Guardar borrador</button>
+                  {seleccionada.canal === "WhatsApp" && <button type="button" onClick={() => void enviarPruebaWhatsApp()} disabled={!texto.trim() || enviandoPrueba} className="self-end rounded-xl border border-orange-300 bg-orange-50 px-4 py-3 text-xs font-bold text-orange-900 disabled:opacity-40">{enviandoPrueba ? "Enviando…" : "Enviar prueba"}</button>}
                 </div>
-                <p className="text-[11px] text-slate-500">Solo se guarda en el CRM: no se envía al cliente. Ctrl+Enter para guardar.</p>
+                <p className="text-[11px] text-slate-500">Guardar borrador no envía nada. «Enviar prueba» solo funciona con el número y destinatario de prueba autorizados. Ctrl+Enter guarda el borrador.</p>
               </div>
             </>
           ) : (
