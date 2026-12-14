@@ -289,6 +289,42 @@ export default function ConversacionesPage() {
     // cargarCotizaciones se mantiene estable para el ciclo de la conversación.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seleccionada, cargarDetalle]);
+  const seleccionadaId = seleccionada?.id;
+  useEffect(() => {
+    let consultando = false;
+    const actualizar = async () => {
+      if (document.visibilityState !== "visible" || consultando) return;
+      consultando = true;
+      try {
+        const [lista, detalle] = await Promise.all([
+          supabase
+            .from("conversaciones")
+            .select("id,canal,ultimo_mensaje,ultimo_mensaje_at,estado,cliente_id,responsable_id,prioridad,proxima_accion_at,lead_id,clientes(id,nombre,telefono,email,nit,razon_social,direccion),leads(id,estado,campana,responsable_id,valor_estimado,ultima_actividad_at)")
+            .order("ultimo_mensaje_at", { ascending: false, nullsFirst: false }),
+          seleccionadaId
+            ? supabase.from("mensajes")
+                .select("id,direccion,contenido,enviado_at,estado_envio")
+                .eq("conversacion_id", seleccionadaId)
+                .order("enviado_at")
+            : Promise.resolve(null),
+        ]);
+        if (!lista.error) setConversaciones((lista.data || []) as unknown as Conversacion[]);
+        if (detalle && !detalle.error) setMensajes((detalle.data || []) as Mensaje[]);
+      } catch {
+        // Una caída temporal no debe borrar la conversación cargada.
+      } finally {
+        consultando = false;
+      }
+    };
+    const intervalo = window.setInterval(() => void actualizar(), 3000);
+    document.addEventListener("visibilitychange", actualizar);
+    window.addEventListener("focus", actualizar);
+    return () => {
+      window.clearInterval(intervalo);
+      document.removeEventListener("visibilitychange", actualizar);
+      window.removeEventListener("focus", actualizar);
+    };
+  }, [seleccionadaId]);
   const visibles = useMemo(
     () =>
       conversaciones.filter((item) =>
