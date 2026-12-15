@@ -22,7 +22,9 @@ const numero = (valor: number | string | null | undefined) => {
   return Number.isFinite(convertido) ? convertido : 0;
 };
 const vacio = (): Totales => ({ venta: 0, costoHistorico: 0, unidades: 0, unidadesCubiertas: 0, base: 0, merma: 0, otros: 0, preparacion: 0, completo: 0, iva: 0, comision: 0, gananciaBase: 0, gananciaCompleta: 0, ventaCubierta: 0, lineasSinPerfil: 0, lineasConFoto: 0, lineasEstimadas: 0 });
-const sumar = (total: Totales, fila: Totales) => { for (const clave of Object.keys(total) as (keyof Totales)[]) total[clave] += fila[clave]; return total; };
+// Totales se mezcla con metadatos (mes, nombre, tipo y porcentajes). Solo sumar importes y conteos.
+const clavesTotales = Object.keys(vacio()) as (keyof Totales)[];
+const sumar = (total: Totales, fila: Totales) => { for (const clave of clavesTotales) total[clave] += fila[clave]; return total; };
 const meses = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 
 export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: Pedido[]; detalles: DetalleParaTendencia[] }) {
