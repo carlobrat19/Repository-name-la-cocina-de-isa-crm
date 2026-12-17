@@ -241,7 +241,7 @@ export default function ListaPedidosPage() {
   }, [detalles, productos]);
 
   const vendedores = useMemo(
-    () => [...new Set(pedidos.map((pedido) => pedido.vendedor).filter((nombre): nombre is string => Boolean(nombre)))].sort(),
+    () => [...new Set(pedidos.map((pedido) => pedido.vendedor?.trim()).filter((nombre): nombre is string => Boolean(nombre)))].sort(),
     [pedidos],
   );
 
@@ -254,7 +254,7 @@ export default function ListaPedidosPage() {
       const coincideProducto = productoFiltro === "Todos" || items.some((item) => item.producto_id === productoFiltro);
       const coincideEstado = estado === "Todos" || etapaPipeline(pedido.estado) === estado;
       const coincidePago = pago === "Todos" || pedido.pago_estado === pago;
-      const coincideVendedor = vendedor === "Todos" || pedido.vendedor === vendedor;
+      const coincideVendedor = vendedor === "Todos" || (vendedor === "__sin_asignar__" ? !pedido.vendedor?.trim() : pedido.vendedor?.trim() === vendedor);
       const coincideEnvio = envio === "Todos" || (envio === "Con envío" ? pedido.requiere_envio : !pedido.requiere_envio);
       const coincideTipoEntrega = tipoEntrega === "Todos" || (tipoEntrega === "Mensajería externa" ? pedido.requiere_envio && pedido.entrega_mensajero : tipoEntrega === "Nuestro equipo" ? pedido.requiere_envio && !pedido.entrega_mensajero : !pedido.requiere_envio);
       const fecha = pedido.fecha_entrega?.slice(0, 10) || "";
@@ -417,7 +417,7 @@ export default function ListaPedidosPage() {
             <label className="relative xl:col-span-2"><Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" /><input value={busqueda} onChange={(event) => setBusqueda(event.target.value)} placeholder="Buscar cliente, código, teléfono, dirección o producto" aria-label="Buscar pedidos, clientes o productos" className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-orange-400 focus:bg-white focus:ring-4 focus:ring-orange-100" /></label>
             <select value={estado} onChange={(event) => setEstado(event.target.value)} aria-label="Filtrar etapa del pedido" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos</option>{ETAPAS_PIPELINE.map((item) => <option key={item}>{item}</option>)}</select>
             <select value={pago} onChange={(event) => setPago(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos</option>{PAGOS.map((item) => <option key={item}>{item}</option>)}</select>
-            <select value={vendedor} onChange={(event) => setVendedor(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos los vendedores</option>{vendedores.map((item) => <option key={item}>{item}</option>)}</select>
+            <select value={vendedor} onChange={(event) => setVendedor(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todos los vendedores</option><option value="__sin_asignar__">Sin asignar</option>{vendedores.map((item) => <option key={item}>{item}</option>)}</select>
             <select value={envio} onChange={(event) => setEnvio(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option>Todos los envíos</option><option>Con envío</option><option>Sin envío</option></select>
             <select value={tipoEntrega} onChange={(event) => setTipoEntrega(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todas las entregas</option><option>Mensajería externa</option><option>Nuestro equipo</option><option>Recoger en tienda</option></select>
             <select value={productoFiltro} onChange={(event) => setProductoFiltro(event.target.value)} aria-label="Filtrar por producto" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700 outline-none focus:border-orange-400"><option value="Todos">Todos los productos</option>{productosEnPedidos.map((producto) => <option key={producto.id} value={producto.id}>{producto.nombre || "Producto sin nombre"}</option>)}</select>
