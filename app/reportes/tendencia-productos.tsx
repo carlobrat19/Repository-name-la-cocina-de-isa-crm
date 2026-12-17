@@ -43,8 +43,8 @@ export default function TendenciaProductos({ pedidos, detalles, desde, hasta }: 
     .sort((a, b) => a[1].localeCompare(b[1], "es")), [detalles]);
   const datos = useMemo(() => {
     const pedidosPorId = new Map(pedidos.map((pedido) => [pedido.id, pedido]));
-    const acumulado = new Map<string, { periodo: string; venta: number; ganancia: number; cantidad: number; pagadas: number; pagadasEnFecha: number; totalUnidades: number }>();
-    const gananciaPorProducto = new Map<string, { nombre: string; ganancia: number; venta: number; cantidad: number }>();
+    const acumulado = new Map<string, { periodo: string; venta: number; ganancia: number; cantidad: number; pagadas: number; pagadasEnFecha: number; totalUnidades: number; faltantes: number }>();
+    const gananciaPorProducto = new Map<string, { nombre: string; ganancia: number; venta: number; cantidad: number; faltantes: number }>();
     for (const detalle of detalles) {
       const pedido = pedidosPorId.get(detalle.pedido_id);
       if (!pedido) continue;
@@ -56,42 +56,45 @@ export default function TendenciaProductos({ pedidos, detalles, desde, hasta }: 
       const clave = claveProducto(detalle);
       if (enPago && (productoElegido === "todos" || productoElegido === clave)) {
         const periodoPago = llavePeriodo(diaPago, granularidad);
-        const pago = acumulado.get(periodoPago) || { periodo: periodoPago, venta: 0, ganancia: 0, cantidad: 0, pagadas: 0, pagadasEnFecha: 0, totalUnidades: 0 };
+        const pago = acumulado.get(periodoPago) || { periodo: periodoPago, venta: 0, ganancia: 0, cantidad: 0, pagadas: 0, pagadasEnFecha: 0, totalUnidades: 0, faltantes: 0 };
         pago.pagadasEnFecha += numero(detalle.cantidad);
         acumulado.set(periodoPago, pago);
       }
       if (!enVenta) continue;
       const venta = numero(detalle.cantidad) * numero(detalle.precio);
       const ganancia = venta - numero(detalle.cantidad) * numero(detalle.costo);
-      const ranking = gananciaPorProducto.get(clave) || { nombre: detalle.productos?.nombre || "Producto sin nombre", ganancia: 0, venta: 0, cantidad: 0 };
-      ranking.ganancia += ganancia; ranking.venta += venta; ranking.cantidad += numero(detalle.cantidad);
+      const sinCosto = numero(detalle.precio) > 0 && (detalle.costo == null || numero(detalle.costo) <= 0);
+      const ranking = gananciaPorProducto.get(clave) || { nombre: detalle.productos?.nombre || "Producto sin nombre", ganancia: 0, venta: 0, cantidad: 0, faltantes: 0 };
+      if (sinCosto) ranking.faltantes++; else ranking.ganancia += ganancia;
+      ranking.venta += venta; ranking.cantidad += numero(detalle.cantidad);
       gananciaPorProducto.set(clave, ranking);
       const periodoProducto = llavePeriodo(dia, granularidad);
-      const totalPeriodo = acumulado.get(periodoProducto) || { periodo: periodoProducto, venta: 0, ganancia: 0, cantidad: 0, pagadas: 0, pagadasEnFecha: 0, totalUnidades: 0 };
+      const totalPeriodo = acumulado.get(periodoProducto) || { periodo: periodoProducto, venta: 0, ganancia: 0, cantidad: 0, pagadas: 0, pagadasEnFecha: 0, totalUnidades: 0, faltantes: 0 };
       totalPeriodo.totalUnidades += numero(detalle.cantidad);
       acumulado.set(periodoProducto, totalPeriodo);
       if (productoElegido !== "todos" && productoElegido !== clave) continue;
       const periodo = periodoProducto;
       const actual = acumulado.get(periodo)!;
-      actual.venta += venta; actual.ganancia += ganancia; actual.cantidad += numero(detalle.cantidad);
+      actual.venta += venta; if (sinCosto) actual.faltantes++; else actual.ganancia += ganancia; actual.cantidad += numero(detalle.cantidad);
       if (pedido.pago_estado?.trim().toLowerCase() === "pagado" && numero(pedido.saldo_pendiente) <= 0) actual.pagadas += numero(detalle.cantidad);
       acumulado.set(periodo, actual);
     }
     const ordenados = [...acumulado.keys()].sort();
     const inicio = desde ? llavePeriodo(desde, granularidad) : ordenados[0];
     const fin = hasta ? llavePeriodo(hasta, granularidad) : ordenados.at(-1);
-    const periodos: { periodo: string; venta: number; ganancia: number; cantidad: number; pagadas: number; pagadasEnFecha: number; totalUnidades: number; participacion: number; margen: number; porcentajePagado: number }[] = [];
+    const periodos: { periodo: string; venta: number; ganancia: number; cantidad: number; pagadas: number; pagadasEnFecha: number; totalUnidades: number; participacion: number; margen: number; porcentajePagado: number; faltantes: number }[] = [];
     if (inicio && fin) {
       let actual = inicio;
       for (let pasos = 0; actual <= fin && pasos < 1200; pasos++, actual = siguientePeriodo(actual, granularidad)) {
-        const fila = acumulado.get(actual) || { periodo: actual, venta: 0, ganancia: 0, cantidad: 0, pagadas: 0, pagadasEnFecha: 0, totalUnidades: 0 };
+        const fila = acumulado.get(actual) || { periodo: actual, venta: 0, ganancia: 0, cantidad: 0, pagadas: 0, pagadasEnFecha: 0, totalUnidades: 0, faltantes: 0 };
         periodos.push({ ...fila, margen: fila.venta ? fila.ganancia / fila.venta * 100 : 0, porcentajePagado: fila.cantidad ? fila.pagadas / fila.cantidad * 100 : 0, participacion: fila.totalUnidades ? fila.cantidad / fila.totalUnidades * 100 : 0 });
       }
     }
-    return { periodos, ranking: [...gananciaPorProducto.entries()].sort((a, b) => b[1].ganancia - a[1].ganancia) };
+    return { periodos, ranking: [...gananciaPorProducto.entries()].filter(([, item]) => !item.faltantes).sort((a, b) => b[1].ganancia - a[1].ganancia) };
   }, [pedidos, detalles, desde, hasta, granularidad, productoElegido]);
   const limite = granos.find((item) => item.valor === granularidad)!.maximo;
   const visibles = datos.periodos.slice(-limite);
+  const visiblesGrafica = visibles.map((fila) => ({ ...fila, ganancia: fila.faltantes ? null : fila.ganancia, margen: fila.faltantes ? null : fila.margen }));
   const principales = datos.ranking.slice(0, 5);
 
   return <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -100,8 +103,8 @@ export default function TendenciaProductos({ pedidos, detalles, desde, hasta }: 
     {visibles.length ? <>
       <div className="mt-4 flex flex-wrap gap-2" aria-label="Medida de tendencia">{([["capital", "Capital (Q)"], ["unidades", "Unidades"], ["porcentaje", "Porcentaje"]] as const).map(([clave, titulo]) => <button key={clave} type="button" onClick={() => setMedida(clave)} aria-pressed={medida === clave} className={`rounded-xl border px-3 py-2 text-sm font-bold ${medida === clave ? "border-slate-950 bg-slate-950 text-white" : "border-slate-200 text-slate-700"}`}>{titulo}</button>)}</div>
       <p className="mt-3 text-xs text-slate-500">Se muestran los últimos {visibles.length} períodos. {medida === "unidades" ? "Pagadas = unidades de pedidos liquidados en la fecha del pago final. En pedidos anteriores, esa fecha se reconstruyó a partir de los pagos registrados." : medida === "porcentaje" ? "Participación = unidades del producto / todas las unidades del período. Para «Todos», siempre es 100%. Margen = ganancia bruta / ventas." : "Venta registrada y ganancia bruta no equivalen al efectivo cobrado."}</p>
-      <div className="mt-4 h-80"><ResponsiveContainer width="100%" height="100%"><LineChart data={visibles} margin={{ top: 8, right: 14, left: 5, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="periodo" tick={{ fontSize: 11 }} minTickGap={22}/><YAxis domain={[0, (maximo: number) => Math.max(medida === "capital" ? 50 : 1, maximo)]} tickFormatter={(valor: number) => medida === "capital" ? `Q${valor >= 1000 ? `${Math.round(valor / 1000)}k` : valor}` : medida === "porcentaje" ? `${valor}%` : String(valor)} allowDecimals={medida !== "unidades"}/><Tooltip formatter={(valor) => medida === "capital" ? moneda(Number(valor || 0)) : medida === "porcentaje" ? `${Number(valor || 0).toFixed(1)}%` : `${Number(valor || 0).toLocaleString("es-GT")} unidades`}/><Legend/>{medida === "capital" ? <><Line type="monotone" dataKey="venta" name="Vendido" stroke="#f97316" strokeWidth={3} dot={{ r: 2 }}/><Line type="monotone" dataKey="ganancia" name="Ganancia bruta" stroke="#059669" strokeWidth={3} dot={{ r: 2 }}/></> : medida === "unidades" ? <><Line type="monotone" dataKey="cantidad" name="Vendidas" stroke="#2563eb" strokeWidth={3}/><Line type="monotone" dataKey="pagadasEnFecha" name="Liquidadas en la fecha" stroke="#059669" strokeWidth={3}/></> : <><Line type="monotone" dataKey="participacion" name="Participación en unidades" stroke="#2563eb" strokeWidth={3}/><Line type="monotone" dataKey="porcentajePagado" name="Unidades de pedidos pagados" stroke="#059669" strokeWidth={3}/><Line type="monotone" dataKey="margen" name="Margen bruto" stroke="#f97316" strokeWidth={3}/></>}</LineChart></ResponsiveContainer></div>
-      <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[850px] text-sm"><thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Período</th><th className="text-right">Vendido</th><th className="text-right">Ganancia bruta</th><th className="text-right">Margen</th><th className="text-right">Unidades vendidas</th><th className="text-right">De pedidos hoy pagados</th><th className="text-right">Liquidadas en fecha</th><th className="text-right">Participación en unidades</th></tr></thead><tbody>{visibles.map((fila) => <tr key={fila.periodo} className="border-b border-slate-100"><td className="py-2 font-bold">{fila.periodo}</td><td className="text-right">{moneda(fila.venta)}</td><td className="text-right">{moneda(fila.ganancia)}</td><td className="text-right">{fila.venta ? `${fila.margen.toFixed(1)}%` : "—"}</td><td className="text-right">{fila.cantidad.toLocaleString("es-GT")}</td><td className="text-right">{fila.pagadas.toLocaleString("es-GT")}</td><td className="text-right">{fila.pagadasEnFecha.toLocaleString("es-GT")}</td><td className="text-right">{fila.totalUnidades ? `${fila.participacion.toFixed(1)}%` : "—"}</td></tr>)}</tbody></table></div>
+<div className="mt-4 h-80"><ResponsiveContainer width="100%" height="100%"><LineChart data={visiblesGrafica} margin={{ top: 8, right: 14, left: 5, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="periodo" tick={{ fontSize: 11 }} minTickGap={22}/><YAxis domain={[0, (maximo: number) => Math.max(medida === "capital" ? 50 : 1, maximo)]} tickFormatter={(valor: number) => medida === "capital" ? `Q${valor >= 1000 ? `${Math.round(valor / 1000)}k` : valor}` : medida === "porcentaje" ? `${valor}%` : String(valor)} allowDecimals={medida !== "unidades"}/><Tooltip formatter={(valor) => medida === "capital" ? moneda(Number(valor || 0)) : medida === "porcentaje" ? `${Number(valor || 0).toFixed(1)}%` : `${Number(valor || 0).toLocaleString("es-GT")} unidades`}/><Legend/>{medida === "capital" ? <><Line type="monotone" dataKey="venta" name="Vendido" stroke="#f97316" strokeWidth={3} dot={{ r: 2 }}/><Line type="monotone" dataKey="ganancia" name="Ganancia bruta" stroke="#059669" strokeWidth={3} dot={{ r: 2 }}/></> : medida === "unidades" ? <><Line type="monotone" dataKey="cantidad" name="Vendidas" stroke="#2563eb" strokeWidth={3}/><Line type="monotone" dataKey="pagadasEnFecha" name="Liquidadas en la fecha" stroke="#059669" strokeWidth={3}/></> : <><Line type="monotone" dataKey="participacion" name="Participación en unidades" stroke="#2563eb" strokeWidth={3}/><Line type="monotone" dataKey="porcentajePagado" name="Unidades de pedidos pagados" stroke="#059669" strokeWidth={3}/><Line type="monotone" dataKey="margen" name="Margen bruto" stroke="#f97316" strokeWidth={3}/></>}</LineChart></ResponsiveContainer></div>
+<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[850px] text-sm"><thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Período</th><th className="text-right">Vendido</th><th className="text-right">Ganancia bruta</th><th className="text-right">Margen</th><th className="text-right">Unidades vendidas</th><th className="text-right">De pedidos hoy pagados</th><th className="text-right">Liquidadas en fecha</th><th className="text-right">Participación en unidades</th></tr></thead><tbody>{visibles.map((fila) => <tr key={fila.periodo} className="border-b border-slate-100"><td className="py-2 font-bold">{fila.periodo}</td><td className="text-right">{moneda(fila.venta)}</td><td className="text-right">{fila.faltantes ? `Por confirmar · ${fila.faltantes} sin costo` : moneda(fila.ganancia)}</td><td className="text-right">{fila.faltantes ? "Por confirmar" : fila.venta ? `${fila.margen.toFixed(1)}%` : "—"}</td><td className="text-right">{fila.cantidad.toLocaleString("es-GT")}</td><td className="text-right">{fila.pagadas.toLocaleString("es-GT")}</td><td className="text-right">{fila.pagadasEnFecha.toLocaleString("es-GT")}</td><td className="text-right">{fila.totalUnidades ? `${fila.participacion.toFixed(1)}%` : "—"}</td></tr>)}</tbody></table></div>
     </> : <p className="mt-5 text-sm text-slate-500">No hay ventas de este producto en el rango seleccionado.</p>}
     <div className="mt-6 border-t border-slate-100 pt-5"><h3 className="text-lg font-black text-slate-950">Productos con mayor ganancia bruta</h3><p className="mt-1 text-sm text-slate-600">Ordenados por ganancia acumulada en el período filtrado. Selecciona uno para ver su evolución.</p><div className="mt-4 grid gap-2 md:grid-cols-2 xl:grid-cols-5">{principales.map(([clave, item]) => <button key={clave} type="button" onClick={() => { setProductoElegido(clave); setMedida("capital"); }} className="rounded-xl border border-slate-200 p-3 text-left hover:border-emerald-400"><span className="block min-h-10 text-sm font-bold text-slate-900">{item.nombre}</span><span className="mt-2 block font-black text-emerald-700">{moneda(item.ganancia)}</span><span className="block text-xs text-slate-500">{item.cantidad.toLocaleString("es-GT")} unidades · {item.venta ? `${(item.ganancia / item.venta * 100).toFixed(1)}%` : "—"}</span></button>)}{!principales.length && <p className="text-sm text-slate-500">Sin productos en este período.</p>}</div></div>
   </section>;

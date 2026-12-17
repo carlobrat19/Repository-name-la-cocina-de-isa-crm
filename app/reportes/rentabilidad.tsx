@@ -60,7 +60,7 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
   const perfiles = useMemo(() => {
     const productos = new Map(catalogo.map((item) => [item.id, item]));
     const recetasPorId = new Map(recetas.filter((item) => item.producto_id).map((item) => [item.producto_id, item]));
-    const costosIngredientes = new Map(ingredientes.map((item) => [item.id, numero(item.costo_referencia)]));
+    const costosIngredientes = new Map(ingredientes.map((item) => [item.id, item.costo_referencia == null ? null : Number(item.costo_referencia)]));
     const componentesPorCombo = new Map<string, Componente[]>();
     const insumosPorCombo = new Map<string, Insumo[]>();
     for (const item of componentes) componentesPorCombo.set(item.combo_id, [...(componentesPorCombo.get(item.combo_id) || []), item]);
@@ -70,6 +70,8 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
       if (item.tipo_producto === "combo") {
         const productosBox = componentesPorCombo.get(item.id) || []; const insumosBox = insumosPorCombo.get(item.id) || [];
         if (!productosBox.length && !insumosBox.length) continue;
+        if (productosBox.some((linea) => productos.get(linea.producto_id)?.costo == null || Number(linea.cantidad) <= 0)
+          || insumosBox.some((linea) => costosIngredientes.get(linea.ingrediente_id) == null || Number(linea.cantidad) <= 0)) continue;
         const base = productosBox.reduce((suma, linea) => suma + numero(linea.cantidad) * numero(productos.get(linea.producto_id)?.costo), 0)
           + insumosBox.reduce((suma, linea) => suma + numero(linea.cantidad) * (costosIngredientes.get(linea.ingrediente_id) || 0), 0);
         const mermaPct = numero(item.combo_merma_pct); const preparacionPct = numero(item.combo_indirectos_pct);
@@ -80,6 +82,7 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
       }
       const receta = recetasPorId.get(item.id);
       if (receta && receta.receta_ingredientes.length) {
+        if (receta.rendimiento == null || Number(receta.rendimiento) <= 0 || receta.receta_ingredientes.some((linea) => linea.cantidad == null || linea.ingredientes?.costo_referencia == null)) continue;
         const rendimiento = Math.max(0.001, numero(receta.rendimiento));
         const base = receta.receta_ingredientes.reduce((suma, linea) => suma + numero(linea.cantidad) * numero(linea.ingredientes?.costo_referencia), 0) / rendimiento;
         const mermaPct = numero(receta.merma_pct); const preparacionPct = numero(receta.margen_pct);
@@ -89,6 +92,7 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
         continue;
       }
       if (item.tipo_producto === "reventa") {
+        if (item.costo == null) continue;
         const base = numero(item.costo);
         resultado.set(item.id, { tipo: "Reventa · compra", base, merma: 0, otros: 0, preparacion: 0, completo: base, ivaPct: numero(item.combo_iva_pct), comisionPct: 0, mermaPct: 0, preparacionPct: 0 });
       }

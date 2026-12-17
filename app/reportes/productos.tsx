@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { moneda } from "@/lib/crm";
 import TendenciaProductos, { type DetalleParaTendencia, type PedidoParaTendencia } from "./tendencia-productos";
 
-export type ProductoReporte = { clave: string; producto: string; categoria: string; cantidad: number; venta: number; costo: number };
+export type ProductoReporte = { clave: string; producto: string; categoria: string; cantidad: number; venta: number; costo: number; costosFaltantes: number };
 type Metrica = "venta" | "ganancia" | "cantidad";
 
 const metricas: { clave: Metrica; nombre: string; color: string }[] = [
@@ -12,7 +12,7 @@ const metricas: { clave: Metrica; nombre: string; color: string }[] = [
   { clave: "ganancia", nombre: "Ganancia bruta", color: "#059669" },
   { clave: "cantidad", nombre: "Unidades vendidas", color: "#2563eb" },
 ];
-const valorProducto = (producto: ProductoReporte, metrica: Metrica) => metrica === "ganancia" ? producto.venta - producto.costo : producto[metrica];
+const valorProducto = (producto: ProductoReporte, metrica: Metrica) => metrica === "ganancia" ? producto.costosFaltantes ? Number.NEGATIVE_INFINITY : producto.venta - producto.costo : producto[metrica];
 
 export default function ProductosReportes({ productos, pedidos, detalles, desde, hasta }: { productos: ProductoReporte[]; pedidos: PedidoParaTendencia[]; detalles: DetalleParaTendencia[]; desde: string; hasta: string }) {
   const [metrica, setMetrica] = useState<Metrica>("venta");
@@ -25,7 +25,7 @@ export default function ProductosReportes({ productos, pedidos, detalles, desde,
   ), [productos, categoria, busqueda]);
   const ordenados = useMemo(() => [...filtrados].sort((a, b) => valorProducto(b, metrica) - valorProducto(a, metrica) || a.producto.localeCompare(b.producto, "es")), [filtrados, metrica]);
   const liderVentas = [...filtrados].sort((a, b) => b.venta - a.venta)[0];
-  const liderGanancia = [...filtrados].sort((a, b) => (b.venta - b.costo) - (a.venta - a.costo))[0];
+  const liderGanancia = [...filtrados].filter((item) => !item.costosFaltantes).sort((a, b) => (b.venta - b.costo) - (a.venta - a.costo))[0];
   const liderCantidad = [...filtrados].sort((a, b) => b.cantidad - a.cantidad)[0];
   const metricaActual = metricas.find((item) => item.clave === metrica)!;
 
@@ -48,8 +48,8 @@ export default function ProductosReportes({ productos, pedidos, detalles, desde,
     <TendenciaProductos pedidos={pedidos} detalles={detalles} desde={desde} hasta={hasta}/>
     <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3"><h2 className="text-xl font-black text-slate-950">Tabla completa · {ordenados.length} productos</h2><div className="flex flex-wrap gap-2" aria-label="Ordenar tabla de productos">{metricas.map((item) => <button key={item.clave} type="button" onClick={() => setMetrica(item.clave)} aria-pressed={metrica === item.clave} className={`rounded-xl px-3 py-2 text-sm font-bold ${metrica === item.clave ? "bg-slate-950 text-white" : "border border-slate-200 text-slate-700"}`}>{item.nombre}</button>)}</div></div>
-      <p className="mt-1 text-sm text-slate-600">Ordenada por {metricaActual.nombre.toLocaleLowerCase("es")}. Ganancia bruta = ventas del producto menos costo guardado en el pedido; no descuenta IVA, comisiones, envío ni gastos generales.</p>
-      <div role="region" aria-label="Tabla desplazable de productos" tabIndex={0} className="mt-5 overflow-auto rounded-xl border border-slate-100 focus:outline-2 focus:outline-offset-2 focus:outline-orange-500"><table className="w-full min-w-[620px] text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">Producto</th><th className="px-3 py-3 text-right">Cantidad</th><th className="px-3 py-3 text-right">Ventas</th><th className="px-3 py-3 text-right">Ganancia bruta</th></tr></thead><tbody>{ordenados.map((producto) => <tr key={producto.clave} className="border-t border-slate-100"><td className="px-3 py-3"><p className="font-bold text-slate-900">{producto.producto}</p><p className="text-xs text-slate-500">{producto.categoria}</p></td><td className="px-3 py-3 text-right">{producto.cantidad}</td><td className="px-3 py-3 text-right font-bold">{moneda(producto.venta)}</td><td className="px-3 py-3 text-right font-bold text-emerald-700">{moneda(producto.venta - producto.costo)}</td></tr>)}{!ordenados.length && <tr><td colSpan={4} className="px-3 py-8 text-center text-slate-500">No hay productos con estos filtros.</td></tr>}</tbody></table></div>
+      <p className="mt-1 text-sm text-slate-600">Ordenada por {metricaActual.nombre.toLocaleLowerCase("es")}. La ganancia bruta solo aparece si todas las líneas del producto tienen costo guardado; no descuenta comisión, envío ni gastos generales.</p>
+      <div role="region" aria-label="Tabla desplazable de productos" tabIndex={0} className="mt-5 overflow-auto rounded-xl border border-slate-100 focus:outline-2 focus:outline-offset-2 focus:outline-orange-500"><table className="w-full min-w-[620px] text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="px-3 py-3">Producto</th><th className="px-3 py-3 text-right">Cantidad</th><th className="px-3 py-3 text-right">Ventas</th><th className="px-3 py-3 text-right">Ganancia bruta</th></tr></thead><tbody>{ordenados.map((producto) => <tr key={producto.clave} className="border-t border-slate-100"><td className="px-3 py-3"><p className="font-bold text-slate-900">{producto.producto}</p><p className="text-xs text-slate-500">{producto.categoria}</p></td><td className="px-3 py-3 text-right">{producto.cantidad}</td><td className="px-3 py-3 text-right font-bold">{moneda(producto.venta)}</td><td className="px-3 py-3 text-right font-bold text-emerald-700">{producto.costosFaltantes ? `Por confirmar · ${producto.costosFaltantes} sin costo` : moneda(producto.venta - producto.costo)}</td></tr>)}{!ordenados.length && <tr><td colSpan={4} className="px-3 py-8 text-center text-slate-500">No hay productos con estos filtros.</td></tr>}</tbody></table></div>
     </section>
   </div>;
 }

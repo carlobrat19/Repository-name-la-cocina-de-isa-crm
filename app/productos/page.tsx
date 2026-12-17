@@ -7,6 +7,7 @@ import { supabase } from "../../lib/supabase";
 import { exportarExcel } from "../../lib/exportar-excel";
 import { cargarTodasLasPaginas } from "../../lib/cargar-paginas";
 import { sugerirSku } from "../../lib/sugerir-sku";
+import { calcularCostoIngredientesProducto } from "@/lib/costo-ingredientes-producto";
 
 type IngredienteReceta = {
   cantidad: number;
@@ -645,12 +646,9 @@ const metricasGanancia = useMemo(() => {
 const recetasPorProducto = new Map(recetasCatalogo.filter((receta) => receta.producto_id).map((receta) => [receta.producto_id as string, receta]));
 return new Map(productos.map((producto) => {
 const receta = recetasPorProducto.get(producto.id);
-const ingredientesReceta = receta ? receta.receta_ingredientes.reduce((total, linea) => total + Number(linea.cantidad || 0) * Number(linea.ingredientes?.costo_referencia || 0), 0) / Math.max(0.001, Number(receta.rendimiento || 1)) : null;
 const insumosDirectos = insumosCatalogo.filter((item) => item.combo_id === producto.id);
 const componentes = componentesCatalogo.filter((item) => item.combo_id === producto.id);
-const costoIngredientesCombo = insumosDirectos.reduce((total, item) => total + Number(item.cantidad) * Number(ingredientesDisponibles.find((ingrediente) => ingrediente.id === item.ingrediente_id)?.costo_referencia || 0), 0)
-  + componentes.reduce((total, item) => { const recetaComponente = recetasPorProducto.get(item.producto_id); return total + Number(item.cantidad) * (recetaComponente ? recetaComponente.receta_ingredientes.reduce((subtotal, linea) => subtotal + Number(linea.cantidad || 0) * Number(linea.ingredientes?.costo_referencia || 0), 0) / Math.max(0.001, Number(recetaComponente.rendimiento || 1)) : 0); }, 0);
-const costoIngredientes = producto.tipo_producto === "combo" ? (insumosDirectos.length || componentes.some((item) => recetasPorProducto.has(item.producto_id)) ? costoIngredientesCombo : null) : ingredientesReceta;
+const costoIngredientes = calcularCostoIngredientesProducto(producto.id, recetasCatalogo, componentesCatalogo, insumosCatalogo, ingredientesDisponibles);
 const precioFinal = Number(producto.precio_venta || 0);
 const iva = producto.tipo_producto === "combo" ? Number(producto.combo_iva_pct ?? 0.12) : Number(receta?.iva_pct || 0);
 const comision = producto.tipo_producto === "combo" ? Number(producto.combo_comision_pct || 0) : Number(receta?.comision_canal_pct || 0);

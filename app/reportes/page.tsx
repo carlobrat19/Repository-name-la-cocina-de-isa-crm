@@ -12,13 +12,17 @@ import FlujoCajaReportes from "./flujo-caja";
 import ProductosReportes from "./productos";
 import RentabilidadReportes from "./rentabilidad";
 import { rangoMesAnteriorGuatemala } from "@/lib/rangos-fecha";
+import { calcularCostoIngredientesProducto } from "@/lib/costo-ingredientes-producto";
 
 type Pedido = { id: string; codigo: string | null; cliente: string | null; telefono: string | null; fecha_entrega: string | null; fecha_pago_completo: string | null; pago_estado: string | null; forma_pago: string | null; total: number | string | null; saldo_pendiente: number | string | null; estado: string | null; vendedor: string | null; canal_origen: string | null; cliente_id: string | null; fecha_creacion: string; fecha_pedido: string | null; requiere_envio: boolean | null; entrega_mensajero: boolean | null; costo_envio: number | string | null; envio_gratis: boolean | null; costo_envio_real: number | string | null; descuento: number | string | null };
 type Pago = { pedido_id: string | null; monto: number | string | null; fecha: string | null; metodo: string | null };
 type Cliente = { id: string; nombre: string; created_at: string };
 type ProductoDetalle = { pedido_id: string; producto_id: string | null; cantidad: number | string | null; precio: number | string | null; costo: number | string | null; desglose_costo: Record<string, number | string> | null; es_cortesia: boolean | null; productos: { nombre: string | null; categoria: string | null } | null };
 type Receta = { producto_id: string | null; rendimiento: number | string | null; iva_pct: number | string | null; comision_canal_pct: number | string | null; receta_ingredientes: { cantidad: number | string | null; ingredientes: { costo_referencia: number | string | null } | null }[] };
-type Ingrediente = { nombre: string; stock_actual: number | string | null; costo_referencia: number | string | null; unidad_base: string };
+type ProductoCosto = { id: string; tipo_producto: string | null; combo_iva_pct: number | string | null; combo_comision_pct: number | string | null };
+type ComponenteCosto = { combo_id: string; producto_id: string; cantidad: number | string | null };
+type InsumoCosto = { combo_id: string; ingrediente_id: string; cantidad: number | string | null };
+type Ingrediente = { id: string; nombre: string; stock_actual: number | string | null; costo_referencia: number | string | null; unidad_base: string };
 type Factura = { estado: string | null; total: number | string | null; emitida_at: string | null; created_at: string };
 
 const numero = (valor: number | string | null | undefined) => Number(valor || 0);
@@ -41,6 +45,9 @@ export default function ReportesPage() {
   const [pedidos, setPedidos] = useState<Pedido[]>([]); const [pagos, setPagos] = useState<Pago[]>([]); const [clientes, setClientes] = useState<Cliente[]>([]);
   const [detalles, setDetalles] = useState<ProductoDetalle[]>([]); const [ingredientes, setIngredientes] = useState<Ingrediente[]>([]); const [facturas, setFacturas] = useState<Factura[]>([]);
   const [recetas, setRecetas] = useState<Receta[]>([]);
+  const [productosCosto, setProductosCosto] = useState<ProductoCosto[]>([]);
+  const [componentesCosto, setComponentesCosto] = useState<ComponenteCosto[]>([]);
+  const [insumosCosto, setInsumosCosto] = useState<InsumoCosto[]>([]);
   const [desde, setDesde] = useState(""); const [hasta, setHasta] = useState(""); const [entregaDesde, setEntregaDesde] = useState(""); const [entregaHasta, setEntregaHasta] = useState(""); const [canal, setCanal] = useState("Todos"); const [estado, setEstado] = useState("Todos"); const [tipoEntrega, setTipoEntrega] = useState("Todos");
   const [periodoRapido, setPeriodoRapido] = useState<"Hoy" | "7 días" | "Este mes" | "Mes anterior" | null>(null);
   const [cargando, setCargando] = useState(true); const [error, setError] = useState("");
@@ -63,19 +70,23 @@ export default function ReportesPage() {
 
   const cargar = useCallback(async () => {
     setCargando(true); setError("");
-    const [pedidosRes, pagosRes, clientesRes, detallesRes, ingredientesRes, facturasRes, recetasRes] = await Promise.all([
+    const [pedidosRes, pagosRes, clientesRes, detallesRes, ingredientesRes, facturasRes, recetasRes, productosCostoRes, componentesRes, insumosRes] = await Promise.all([
       cargarTodasLasPaginas((inicio, fin) => supabase.from("pedidos").select("id,codigo,cliente,telefono,fecha_entrega,fecha_pago_completo,pago_estado,forma_pago,total,saldo_pendiente,estado,vendedor,canal_origen,cliente_id,fecha_creacion,fecha_pedido,requiere_envio,entrega_mensajero,costo_envio,envio_gratis,costo_envio_real,descuento").order("fecha_creacion", { ascending: false }).order("id").range(inicio, fin)),
       cargarTodasLasPaginas((inicio, fin) => supabase.from("pagos").select("pedido_id,monto,fecha,metodo").order("fecha", { ascending: false }).order("id").range(inicio, fin)),
       cargarTodasLasPaginas((inicio, fin) => supabase.from("clientes").select("id,nombre,created_at").order("created_at", { ascending: false }).order("id").range(inicio, fin)),
       cargarTodasLasPaginas((inicio, fin) => supabase.from("pedido_detalle").select("pedido_id,producto_id,cantidad,precio,costo,desglose_costo,es_cortesia,productos(nombre,categoria)").order("id").range(inicio, fin)),
-      supabase.from("ingredientes").select("nombre,stock_actual,costo_referencia,unidad_base").eq("activo", true).order("nombre"),
+      supabase.from("ingredientes").select("id,nombre,stock_actual,costo_referencia,unidad_base").eq("activo", true).order("nombre"),
       supabase.from("facturas").select("estado,total,emitida_at,created_at").order("created_at", { ascending: false }).limit(2000),
       supabase.from("recetas_estandar").select("producto_id,rendimiento,iva_pct,comision_canal_pct,receta_ingredientes(cantidad,ingredientes(costo_referencia))").eq("activa", true),
+      cargarTodasLasPaginas((inicio, fin) => supabase.from("productos").select("id,tipo_producto,combo_iva_pct,combo_comision_pct").order("id").range(inicio, fin)),
+      cargarTodasLasPaginas((inicio, fin) => supabase.from("combo_componentes").select("combo_id,producto_id,cantidad").order("id").range(inicio, fin)),
+      cargarTodasLasPaginas((inicio, fin) => supabase.from("combo_ingredientes").select("combo_id,ingrediente_id,cantidad").order("id").range(inicio, fin)),
     ]);
-    const problema = pedidosRes.error || pagosRes.error || clientesRes.error || detallesRes.error || ingredientesRes.error || facturasRes.error || recetasRes.error;
+    const problema = pedidosRes.error || pagosRes.error || clientesRes.error || detallesRes.error || ingredientesRes.error || facturasRes.error || recetasRes.error || productosCostoRes.error || componentesRes.error || insumosRes.error;
     if (problema) setError(`No se pudieron cargar todos los reportes: ${problema.message}`);
     setPedidos((pedidosRes.data || []) as Pedido[]); setPagos((pagosRes.data || []) as Pago[]); setClientes((clientesRes.data || []) as Cliente[]);
     setDetalles((detallesRes.data || []) as unknown as ProductoDetalle[]); setIngredientes((ingredientesRes.data || []) as Ingrediente[]); setFacturas((facturasRes.data || []) as Factura[]); setRecetas((recetasRes.data || []) as unknown as Receta[]); setCargando(false);
+    setProductosCosto((productosCostoRes.data || []) as ProductoCosto[]); setComponentesCosto((componentesRes.data || []) as ComponenteCosto[]); setInsumosCosto((insumosRes.data || []) as InsumoCosto[]);
   }, []);
 
   useEffect(() => { const temporizador = window.setTimeout(() => void cargar(), 0); return () => window.clearTimeout(temporizador); }, [cargar]);
@@ -92,6 +103,7 @@ export default function ReportesPage() {
   const cobrado = pagos.filter((pago) => Boolean(pago.pedido_id) && idsPedidos.has(pago.pedido_id as string) && enRango(pago.fecha, desde, hasta)).reduce((suma, pago) => suma + numero(pago.monto), 0);
   const clientesConCompra = new Set(pedidosFiltrados.map((pedido) => pedido.cliente_id).filter(Boolean)).size;
   const ventasProductos = detallesFiltrados.reduce((suma, detalle) => suma + numero(detalle.cantidad) * numero(detalle.precio), 0);
+  const lineasSinCostoHistorico = detallesFiltrados.filter((detalle) => numero(detalle.precio) > 0 && (detalle.costo == null || numero(detalle.costo) <= 0)).length;
   const costoHistorico = detallesFiltrados.reduce((suma, detalle) => suma + numero(detalle.cantidad) * numero(detalle.costo), 0);
   const cortesias = detallesFiltrados.filter((detalle) => detalle.es_cortesia);
   const costoCortesias = cortesias.reduce((suma, detalle) => suma + numero(detalle.cantidad) * numero(detalle.costo), 0);
@@ -101,36 +113,51 @@ export default function ReportesPage() {
   const enviosGratis = pedidosFiltrados.filter((pedido) => pedido.requiere_envio && pedido.envio_gratis);
   const costoEnviosGratis = enviosGratis.reduce((suma, pedido) => suma + numero(pedido.costo_envio_real), 0);
   const enviosGratisSinCosto = enviosGratis.filter((pedido) => pedido.costo_envio_real === null).length;
-  const margenBruto = ventasProductos - costoHistorico;
+  const margenBruto = lineasSinCostoHistorico ? null : ventasProductos - costoHistorico;
   const margenesConReceta = useMemo(() => {
     const recetasPorProducto = new Map(recetas.filter((receta) => receta.producto_id).map((receta) => [receta.producto_id, receta]));
+    const productosPorId = new Map(productosCosto.map((producto) => [producto.id, producto]));
     return detallesFiltrados.reduce((totales, detalle) => {
       const receta = recetasPorProducto.get(detalle.producto_id);
-      if (!receta) return totales;
+      const producto = productosPorId.get(detalle.producto_id || "");
+      if (!producto) return totales;
+      const esCombo = producto.tipo_producto === "combo";
+      if (!esCombo && !receta) return totales;
       const cantidad = numero(detalle.cantidad);
-      const ventaSinIva = cantidad * numero(detalle.precio) / (1 + numero(receta.iva_pct));
-      const comision = ventaSinIva * numero(receta.comision_canal_pct);
-      const costoIngredientes = receta.receta_ingredientes.reduce((total, linea) => total + numero(linea.cantidad) * numero(linea.ingredientes?.costo_referencia), 0) / Math.max(0.001, numero(receta.rendimiento));
-      totales.ventaSinIva += ventaSinIva;
-      totales.costoProduccion += cantidad * numero(detalle.costo);
-      totales.costoIngredientes += cantidad * costoIngredientes;
-      totales.comision += comision;
-      totales.lineas += 1;
+      const iva = esCombo ? producto.combo_iva_pct : receta?.iva_pct;
+      const comisionPct = esCombo ? producto.combo_comision_pct : receta?.comision_canal_pct;
+      if (iva == null || comisionPct == null || !Number.isFinite(Number(iva)) || Number(iva) < 0 || !Number.isFinite(Number(comisionPct)) || Number(comisionPct) < 0) return totales;
+      const ventaSinIva = cantidad * numero(detalle.precio) / (1 + numero(iva));
+      const comision = ventaSinIva * numero(comisionPct);
+      if (detalle.costo != null && (numero(detalle.precio) <= 0 || numero(detalle.costo) > 0)) {
+        totales.gananciaCompleta += ventaSinIva - comision - cantidad * numero(detalle.costo);
+        totales.ventaSinIvaCompleta += ventaSinIva;
+        totales.lineasCompletas += 1;
+      }
+      if (detalle.producto_id) {
+        const ingredientesUnidad = calcularCostoIngredientesProducto(detalle.producto_id, recetas, componentesCosto, insumosCosto, ingredientes);
+        if (ingredientesUnidad != null) {
+          totales.gananciaIngredientes += ventaSinIva - comision - cantidad * ingredientesUnidad;
+          totales.ventaSinIvaIngredientes += ventaSinIva;
+          totales.lineasIngredientes += 1;
+        }
+      }
       return totales;
-    }, { ventaSinIva: 0, costoProduccion: 0, costoIngredientes: 0, comision: 0, lineas: 0 });
-  }, [detallesFiltrados, recetas]);
-  const gananciaCostoCompleto = margenesConReceta.ventaSinIva - margenesConReceta.comision - margenesConReceta.costoProduccion;
-  const gananciaIngredientes = margenesConReceta.ventaSinIva - margenesConReceta.comision - margenesConReceta.costoIngredientes;
-  const porcentajeMargen = (ganancia: number) => margenesConReceta.ventaSinIva ? `${(ganancia / margenesConReceta.ventaSinIva * 100).toFixed(1)}%` : "—";
+    }, { gananciaCompleta: 0, gananciaIngredientes: 0, ventaSinIvaCompleta: 0, ventaSinIvaIngredientes: 0, lineasCompletas: 0, lineasIngredientes: 0 });
+  }, [detallesFiltrados, recetas, productosCosto, componentesCosto, insumosCosto, ingredientes]);
+  const gananciaCostoCompleto = margenesConReceta.lineasCompletas === detallesFiltrados.length ? margenesConReceta.gananciaCompleta : null;
+  const gananciaIngredientes = margenesConReceta.lineasIngredientes === detallesFiltrados.length ? margenesConReceta.gananciaIngredientes : null;
   const ticketPromedio = pedidosFiltrados.length ? totalVendido / pedidosFiltrados.length : 0;
   const pedidosMensajeria = pedidosFiltrados.filter((pedido) => pedido.requiere_envio && pedido.entrega_mensajero);
   const envioCobradoMensajeria = pedidosMensajeria.reduce((suma, pedido) => suma + numero(pedido.costo_envio), 0);
-  const productosResumen = useMemo(() => Object.values(detallesFiltrados.reduce<Record<string, { clave: string; producto: string; categoria: string; cantidad: number; venta: number; costo: number }>>((acumulado, detalle) => {
+  const productosResumen = useMemo(() => Object.values(detallesFiltrados.reduce<Record<string, { clave: string; producto: string; categoria: string; cantidad: number; venta: number; costo: number; costosFaltantes: number }>>((acumulado, detalle) => {
     const producto = detalle.productos?.nombre || "Producto sin nombre"; const clave = detalle.producto_id || `${producto}::${detalle.productos?.categoria || "Sin categoría"}`;
-    const actual = acumulado[clave] || { clave, producto, categoria: detalle.productos?.categoria || "Sin categoría", cantidad: 0, venta: 0, costo: 0 };
-    actual.cantidad += numero(detalle.cantidad); actual.venta += numero(detalle.cantidad) * numero(detalle.precio); actual.costo += numero(detalle.cantidad) * numero(detalle.costo); acumulado[clave] = actual; return acumulado;
+    const actual = acumulado[clave] || { clave, producto, categoria: detalle.productos?.categoria || "Sin categoría", cantidad: 0, venta: 0, costo: 0, costosFaltantes: 0 };
+    actual.cantidad += numero(detalle.cantidad); actual.venta += numero(detalle.cantidad) * numero(detalle.precio); actual.costo += numero(detalle.cantidad) * numero(detalle.costo);
+    if (numero(detalle.precio) > 0 && (detalle.costo == null || numero(detalle.costo) <= 0)) actual.costosFaltantes += 1;
+    acumulado[clave] = actual; return acumulado;
   }, {})).sort((a, b) => b.venta - a.venta), [detallesFiltrados]);
-  const productoMasGanador = useMemo(() => productosResumen.reduce<(typeof productosResumen)[number] | null>((mejor, producto) => !mejor || producto.venta - producto.costo > mejor.venta - mejor.costo ? producto : mejor, null), [productosResumen]);
+  const productoMasGanador = useMemo(() => productosResumen.filter((producto) => !producto.costosFaltantes).reduce<(typeof productosResumen)[number] | null>((mejor, producto) => !mejor || producto.venta - producto.costo > mejor.venta - mejor.costo ? producto : mejor, null), [productosResumen]);
   const responsablesResumen = useMemo(() => Object.values(pedidosFiltrados.reduce<Record<string, { nombre: string; pedidos: number; ventas: number }>>((acumulado, pedido) => {
     const nombre = pedido.vendedor?.trim() || "Sin responsable";
     const clave = nombre.toLocaleLowerCase("es");
@@ -151,7 +178,13 @@ export default function ReportesPage() {
 
   function exportarExcel() {
     const resumen = [
-      { indicador: "Ventas registradas", valor: totalVendido }, { indicador: "Pedidos", valor: pedidosFiltrados.length }, { indicador: "Costo de cortesías", valor: costoCortesias }, { indicador: "Unidades de cortesía", valor: unidadesCortesia }, { indicador: "Descuentos aplicados", valor: totalDescuentos }, { indicador: "Costo registrado de envíos gratis", valor: costoEnviosGratis }, { indicador: "Envíos gratis sin costo real", valor: enviosGratisSinCosto }, { indicador: "Pedidos por mensajería", valor: pedidosMensajeria.length }, { indicador: "Envío cobrado por mensajería", valor: envioCobradoMensajeria }, { indicador: "Ticket promedio", valor: ticketPromedio }, { indicador: "Cobrado", valor: cobrado }, { indicador: "Saldo por cobrar", valor: saldoPendiente }, { indicador: "Margen bruto estimado (costo histórico)", valor: margenBruto }, { indicador: "Ganancia estimada tras costo completo, IVA y comisión", valor: gananciaCostoCompleto }, { indicador: "Margen sobre costo completo (%)", valor: margenesConReceta.ventaSinIva ? gananciaCostoCompleto / margenesConReceta.ventaSinIva * 100 : null }, { indicador: "Ganancia estimada tras ingredientes, IVA y comisión", valor: gananciaIngredientes }, { indicador: "Margen sobre ingredientes (%)", valor: margenesConReceta.ventaSinIva ? gananciaIngredientes / margenesConReceta.ventaSinIva * 100 : null }, { indicador: "Líneas con receta para márgenes", valor: margenesConReceta.lineas }, { indicador: "Clientes con compra", valor: clientesConCompra }, { indicador: "Facturas FEL emitidas", valor: felEmitido.length },
+      { indicador: "Ventas registradas", valor: totalVendido }, { indicador: "Pedidos", valor: pedidosFiltrados.length }, { indicador: "Costo de cortesías", valor: costoCortesias }, { indicador: "Unidades de cortesía", valor: unidadesCortesia }, { indicador: "Descuentos aplicados", valor: totalDescuentos }, { indicador: "Costo registrado de envíos gratis", valor: costoEnviosGratis }, { indicador: "Envíos gratis sin costo real", valor: enviosGratisSinCosto }, { indicador: "Pedidos por mensajería", valor: pedidosMensajeria.length }, { indicador: "Envío cobrado por mensajería", valor: envioCobradoMensajeria }, { indicador: "Ticket promedio", valor: ticketPromedio }, { indicador: "Cobrado", valor: cobrado }, { indicador: "Saldo por cobrar", valor: saldoPendiente },
+      { indicador: "Margen bruto estimado (costo histórico)", valor: margenBruto }, { indicador: "Líneas sin costo histórico", valor: lineasSinCostoHistorico },
+      { indicador: "Ganancia estimada tras costo completo, IVA supuesto y comisión", valor: gananciaCostoCompleto },
+      { indicador: "Margen sobre costo completo (%)", valor: gananciaCostoCompleto != null && margenesConReceta.ventaSinIvaCompleta ? gananciaCostoCompleto / margenesConReceta.ventaSinIvaCompleta * 100 : null },
+      { indicador: "Ganancia estimada tras ingredientes, IVA supuesto y comisión", valor: gananciaIngredientes },
+      { indicador: "Margen sobre ingredientes (%)", valor: gananciaIngredientes != null && margenesConReceta.ventaSinIvaIngredientes ? gananciaIngredientes / margenesConReceta.ventaSinIvaIngredientes * 100 : null },
+      { indicador: "Líneas con costo completo", valor: margenesConReceta.lineasCompletas }, { indicador: "Líneas con costo de ingredientes", valor: margenesConReceta.lineasIngredientes }, { indicador: "Líneas totales", valor: detallesFiltrados.length }, { indicador: "Clientes con compra", valor: clientesConCompra }, { indicador: "Facturas FEL emitidas", valor: felEmitido.length },
     ];
     const libro = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(resumen), "Resumen");
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(productosResumen), "Productos");
@@ -174,15 +207,15 @@ export default function ReportesPage() {
     <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold text-slate-600">Período del pedido:</span>{(["Hoy", "7 días", "Este mes", "Mes anterior"] as const).map((periodo) => <button key={periodo} type="button" onClick={() => aplicarPeriodo(periodo)} aria-pressed={periodoRapido === periodo} className={`rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${periodoRapido === periodo ? "border-slate-950 bg-slate-950 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>{periodo}</button>)}</div><div className="grid gap-3 lg:grid-cols-[180px_180px_1fr_1fr_1fr_auto]"><input type="date" value={desde} onChange={(event) => { setDesde(event.target.value); setPeriodoRapido(null); }} aria-label="Pedido desde" className="rounded-xl border border-slate-200 px-3 py-3 text-sm"/><input type="date" value={hasta} onChange={(event) => { setHasta(event.target.value); setPeriodoRapido(null); }} aria-label="Pedido hasta" className="rounded-xl border border-slate-200 px-3 py-3 text-sm"/><select value={canal} onChange={(event) => setCanal(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-3 text-sm"><option>Todos</option>{canales.map((item) => <option key={item}>{item}</option>)}</select><select value={estado} onChange={(event) => setEstado(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-3 text-sm"><option>Todos</option>{estados.map((item) => <option key={item}>{item}</option>)}</select><select value={tipoEntrega} onChange={(event) => setTipoEntrega(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-3 text-sm"><option value="Todos">Todas las entregas</option><option>Mensajería externa</option><option>Nuestro equipo</option><option>Recoger en tienda</option></select><button onClick={() => { setDesde(""); setHasta(""); setEntregaDesde(""); setEntregaHasta(""); setPeriodoRapido(null); setCanal("Todos"); setEstado("Todos"); setTipoEntrega("Todos"); }} className="text-sm font-bold text-slate-500 underline">Limpiar</button></div></section>
     {vista === "productos" ? <ProductosReportes productos={productosResumen} pedidos={pedidosFiltrados} detalles={detallesFiltrados} desde={desde} hasta={hasta}/> : <>
     <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[
-      ["Ventas", moneda(totalVendido), `${pedidosFiltrados.length} pedidos`, BarChart3, "bg-blue-50 text-blue-800"], ["Cobrado", moneda(cobrado), "Pagos del período", CircleDollarSign, "bg-emerald-50 text-emerald-800"], ["Por cobrar", moneda(saldoPendiente), "Saldos del período", ReceiptText, "bg-amber-50 text-amber-800"], ["Margen bruto estimado", moneda(margenBruto), `${ventasProductos ? (margenBruto / ventasProductos * 100).toFixed(1) : "0.0"}% · ventas de productos menos costo guardado`, TrendingUp, "bg-violet-50 text-violet-800"],
-      ["Ganancia sobre costo completo", margenesConReceta.lineas ? moneda(gananciaCostoCompleto) : "Sin datos", `${porcentajeMargen(gananciaCostoCompleto)} · tras IVA, comisión y costo de producción`, TrendingUp, "bg-emerald-50 text-emerald-800"], ["Ganancia sobre ingredientes", margenesConReceta.lineas ? moneda(gananciaIngredientes) : "Sin datos", `${porcentajeMargen(gananciaIngredientes)} · tras IVA, comisión e ingredientes`, TrendingUp, "bg-teal-50 text-teal-800"],
+      ["Ventas", moneda(totalVendido), `${pedidosFiltrados.length} pedidos`, BarChart3, "bg-blue-50 text-blue-800"], ["Cobrado", moneda(cobrado), "Pagos del período", CircleDollarSign, "bg-emerald-50 text-emerald-800"], ["Por cobrar", moneda(saldoPendiente), "Saldos del período", ReceiptText, "bg-amber-50 text-amber-800"], ["Margen bruto estimado", margenBruto == null ? "Por confirmar" : moneda(margenBruto), margenBruto == null ? `${lineasSinCostoHistorico} líneas sin costo guardado` : `${ventasProductos ? (margenBruto / ventasProductos * 100).toFixed(1) : "0.0"}% · ventas de productos menos costo guardado`, TrendingUp, "bg-violet-50 text-violet-800"],
+      ["Ganancia sobre costo completo", gananciaCostoCompleto == null ? "Por confirmar" : moneda(gananciaCostoCompleto), `${margenesConReceta.lineasCompletas}/${detallesFiltrados.length} líneas con costo y parámetros; IVA solo supuesto de precio`, TrendingUp, "bg-emerald-50 text-emerald-800"], ["Ganancia sobre ingredientes", gananciaIngredientes == null ? "Por confirmar" : moneda(gananciaIngredientes), `${margenesConReceta.lineasIngredientes}/${detallesFiltrados.length} líneas con receta o box completa; IVA solo supuesto de precio`, TrendingUp, "bg-teal-50 text-teal-800"],
       ["Ticket promedio", moneda(ticketPromedio), "Valor promedio por pedido", BarChart3, "bg-cyan-50 text-cyan-800"], ["Clientes con compra", clientesConCompra, `${clientesRecurrentes} recurrentes · ${clientesNuevos} nuevos`, UsersRound, "bg-fuchsia-50 text-fuchsia-800"], ["Inventario actual", moneda(valorInventario), `${ingredientesSinStock.length} ingredientes sin stock`, Boxes, "bg-orange-50 text-orange-800"], ["FEL emitido", moneda(felEmitido.reduce((suma, factura) => suma + numero(factura.total), 0)), `${felEmitido.length} documentos emitidos`, FileCheck2, "bg-teal-50 text-teal-800"],
       ["Pedidos por mensajería", pedidosMensajeria.length, "Entrega externa dentro del rango", ReceiptText, "bg-violet-50 text-violet-800"], ["Envío cobrado", moneda(envioCobradoMensajeria), "Solo pedidos por mensajería", CircleDollarSign, "bg-indigo-50 text-indigo-800"],
       ["Invertido en cortesías", moneda(costoCortesias), `${unidadesCortesia} unidades · ${pedidosConCortesia} pedidos`, Boxes, "bg-orange-50 text-orange-800"],
       ["Descuentos aplicados", moneda(totalDescuentos), "Reducción del precio cobrado", ReceiptText, "bg-rose-50 text-rose-800"],
       ["Envíos gratis", enviosGratis.length, `${moneda(costoEnviosGratis)} de costo registrado${enviosGratisSinCosto ? ` · ${enviosGratisSinCosto} sin costo` : ""}`, Truck, "bg-sky-50 text-sky-800"],
     ].map(([titulo, valor, detalle, Icono, colores]) => { const Icon = Icono as typeof BarChart3; return <article key={titulo as string} className={`rounded-2xl border border-white p-5 shadow-sm ${colores as string}`}><Icon size={20}/><p className="mt-4 text-xs font-bold uppercase tracking-wide opacity-70">{titulo as string}</p><p className="mt-2 text-2xl font-black">{valor as string | number}</p><p className="mt-1 text-sm opacity-80">{detalle as string}</p></article>; })}</section>
-    <p className="mt-3 text-xs text-slate-600">Las dos ganancias nuevas cubren {margenesConReceta.lineas} de {detallesFiltrados.length} líneas de pedido con receta activa. Usan el precio y costo de producción guardados en la venta, pero IVA, comisión e ingredientes de la receta actual; son estimaciones, no utilidad neta contable.</p>
+<p className="mt-3 text-xs text-slate-600">Cobertura: costo completo {margenesConReceta.lineasCompletas}/{detallesFiltrados.length}; ingredientes {margenesConReceta.lineasIngredientes}/{detallesFiltrados.length}. Subtotal solo de líneas con ingredientes calculables: {moneda(margenesConReceta.gananciaIngredientes)}; no es la ganancia de todas las ventas. Las boxes incluyen componentes e insumos directos; si falta una receta o precio, el total queda por confirmar. El IVA configurado es un supuesto de precio, no impuesto liquidado.</p>
     <section className="mt-6 rounded-3xl border border-orange-200 bg-white p-5 shadow-sm" aria-label="Inversión en beneficios para clientes">
       <h2 className="text-lg font-black text-slate-950">Cortesías, descuentos y envío gratis</h2>
       <p className="mt-1 text-sm text-slate-600">Resumen de los pedidos no cancelados que cumplen los filtros de fecha, canal, estado y entrega.</p>
@@ -222,7 +255,7 @@ export default function ReportesPage() {
       </article>
       <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-xl font-black text-slate-950">Antigüedad de saldos por cobrar</h2><p className="mt-1 text-sm text-slate-500">Calculada desde la fecha del pedido. No depende de los filtros para no ocultar deudas antiguas.</p><div className="mt-6 space-y-4">{Object.entries(antiguedad).map(([item, valor]) => <Barra key={item} etiqueta={item} valor={valor} maximo={Math.max(1, ...Object.values(antiguedad))}/>)}</div></article>
     </section>
-    <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-xl font-black text-slate-950">Notas para tomar decisiones</h2><div className="mt-4 grid gap-4 md:grid-cols-3"><p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700"><b>Margen bruto estimado:</b> {moneda(margenBruto)} = venta de productos menos costo de producción guardado al registrar cada pedido. No resta IVA, comisiones ni contempla envío.</p><p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700"><b>Ganancias comparables:</b> costo completo resta el costo de producción histórico, IVA y comisión estimados. La vista de ingredientes reemplaza ese costo por los insumos de la receta actual; no representa utilidad neta.</p><p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700"><b>Precisión histórica:</b> para calcular utilidad neta real por venta faltará guardar IVA, comisión y costo real de mensajería en cada pedido. FEL y el libro de IVA requieren control fiscal aparte.</p></div></section>
+<section className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-xl font-black text-slate-950">Notas para tomar decisiones</h2><div className="mt-4 grid gap-4 md:grid-cols-3"><p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700"><b>Margen bruto estimado:</b> {margenBruto == null ? "Por confirmar" : moneda(margenBruto)} = venta de productos menos costo de producción guardado. Faltan costos en {lineasSinCostoHistorico} líneas; no resta comisiones ni envío.</p><p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700"><b>Ganancias comparables:</b> costo completo usa el costo guardado; ingredientes usa recetas actuales, incluyendo componentes e insumos de boxes. Si la cobertura no es total, no se muestra una cifra parcial como ganancia total.</p><p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700"><b>Precisión histórica:</b> la tasa IVA configurada es un supuesto de precio y no un impuesto liquidado. Para utilidad neta real faltan costos históricos completos, comisiones y mensajería por pedido.</p></div></section>
     </>}
     </>}
   </div></main>;
