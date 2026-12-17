@@ -122,10 +122,11 @@ export default function ReportesPage() {
       const producto = productosPorId.get(detalle.producto_id || "");
       if (!producto) return totales;
       const esCombo = producto.tipo_producto === "combo";
-      if (!esCombo && !receta) return totales;
+      const esReventa = producto.tipo_producto === "reventa";
+      if (!esCombo && !esReventa && !receta) return totales;
       const cantidad = numero(detalle.cantidad);
-      const iva = esCombo ? producto.combo_iva_pct : receta?.iva_pct;
-      const comisionPct = esCombo ? producto.combo_comision_pct : receta?.comision_canal_pct;
+      const iva = esCombo || esReventa ? producto.combo_iva_pct : receta?.iva_pct;
+      const comisionPct = esCombo || esReventa ? producto.combo_comision_pct : receta?.comision_canal_pct;
       if (iva == null || comisionPct == null || !Number.isFinite(Number(iva)) || Number(iva) < 0 || !Number.isFinite(Number(comisionPct)) || Number(comisionPct) < 0) return totales;
       const ventaSinIva = cantidad * numero(detalle.precio) / (1 + numero(iva));
       const comision = ventaSinIva * numero(comisionPct);
@@ -135,7 +136,9 @@ export default function ReportesPage() {
         totales.lineasCompletas += 1;
       }
       if (detalle.producto_id) {
-        const ingredientesUnidad = calcularCostoIngredientesProducto(detalle.producto_id, recetas, componentesCosto, insumosCosto, ingredientes);
+        const ingredientesUnidad = esReventa
+          ? detalle.costo == null ? null : Number(detalle.costo)
+          : calcularCostoIngredientesProducto(detalle.producto_id, recetas, componentesCosto, insumosCosto, ingredientes);
         if (ingredientesUnidad != null) {
           totales.gananciaIngredientes += ventaSinIva - comision - cantidad * ingredientesUnidad;
           totales.ventaSinIvaIngredientes += ventaSinIva;
@@ -208,14 +211,14 @@ export default function ReportesPage() {
     {vista === "productos" ? <ProductosReportes productos={productosResumen} pedidos={pedidosFiltrados} detalles={detallesFiltrados} desde={desde} hasta={hasta}/> : <>
     <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[
       ["Ventas", moneda(totalVendido), `${pedidosFiltrados.length} pedidos`, BarChart3, "bg-blue-50 text-blue-800"], ["Cobrado", moneda(cobrado), "Pagos del período", CircleDollarSign, "bg-emerald-50 text-emerald-800"], ["Por cobrar", moneda(saldoPendiente), "Saldos del período", ReceiptText, "bg-amber-50 text-amber-800"], ["Margen bruto estimado", margenBruto == null ? "Por confirmar" : moneda(margenBruto), margenBruto == null ? `${lineasSinCostoHistorico} líneas sin costo guardado` : `${ventasProductos ? (margenBruto / ventasProductos * 100).toFixed(1) : "0.0"}% · ventas de productos menos costo guardado`, TrendingUp, "bg-violet-50 text-violet-800"],
-      ["Ganancia sobre costo completo", gananciaCostoCompleto == null ? "Por confirmar" : moneda(gananciaCostoCompleto), `${margenesConReceta.lineasCompletas}/${detallesFiltrados.length} líneas con costo y parámetros; IVA solo supuesto de precio`, TrendingUp, "bg-emerald-50 text-emerald-800"], ["Ganancia sobre ingredientes", gananciaIngredientes == null ? "Por confirmar" : moneda(gananciaIngredientes), `${margenesConReceta.lineasIngredientes}/${detallesFiltrados.length} líneas con receta o box completa; IVA solo supuesto de precio`, TrendingUp, "bg-teal-50 text-teal-800"],
+      ["Ganancia sobre costo completo", gananciaCostoCompleto == null ? "Por confirmar" : moneda(gananciaCostoCompleto), `${margenesConReceta.lineasCompletas}/${detallesFiltrados.length} líneas con costo y parámetros; IVA solo supuesto de precio`, TrendingUp, "bg-emerald-50 text-emerald-800"], ["Ganancia sobre ingredientes", gananciaIngredientes == null ? "Por confirmar" : moneda(gananciaIngredientes), `${margenesConReceta.lineasIngredientes}/${detallesFiltrados.length} líneas con receta, box o costo de compra para reventa; IVA solo supuesto de precio`, TrendingUp, "bg-teal-50 text-teal-800"],
       ["Ticket promedio", moneda(ticketPromedio), "Valor promedio por pedido", BarChart3, "bg-cyan-50 text-cyan-800"], ["Clientes con compra", clientesConCompra, `${clientesRecurrentes} recurrentes · ${clientesNuevos} nuevos`, UsersRound, "bg-fuchsia-50 text-fuchsia-800"], ["Inventario actual", moneda(valorInventario), `${ingredientesSinStock.length} ingredientes sin stock`, Boxes, "bg-orange-50 text-orange-800"], ["FEL emitido", moneda(felEmitido.reduce((suma, factura) => suma + numero(factura.total), 0)), `${felEmitido.length} documentos emitidos`, FileCheck2, "bg-teal-50 text-teal-800"],
       ["Pedidos por mensajería", pedidosMensajeria.length, "Entrega externa dentro del rango", ReceiptText, "bg-violet-50 text-violet-800"], ["Envío cobrado", moneda(envioCobradoMensajeria), "Solo pedidos por mensajería", CircleDollarSign, "bg-indigo-50 text-indigo-800"],
       ["Invertido en cortesías", moneda(costoCortesias), `${unidadesCortesia} unidades · ${pedidosConCortesia} pedidos`, Boxes, "bg-orange-50 text-orange-800"],
       ["Descuentos aplicados", moneda(totalDescuentos), "Reducción del precio cobrado", ReceiptText, "bg-rose-50 text-rose-800"],
       ["Envíos gratis", enviosGratis.length, `${moneda(costoEnviosGratis)} de costo registrado${enviosGratisSinCosto ? ` · ${enviosGratisSinCosto} sin costo` : ""}`, Truck, "bg-sky-50 text-sky-800"],
     ].map(([titulo, valor, detalle, Icono, colores]) => { const Icon = Icono as typeof BarChart3; return <article key={titulo as string} className={`rounded-2xl border border-white p-5 shadow-sm ${colores as string}`}><Icon size={20}/><p className="mt-4 text-xs font-bold uppercase tracking-wide opacity-70">{titulo as string}</p><p className="mt-2 text-2xl font-black">{valor as string | number}</p><p className="mt-1 text-sm opacity-80">{detalle as string}</p></article>; })}</section>
-<p className="mt-3 text-xs text-slate-600">Cobertura: costo completo {margenesConReceta.lineasCompletas}/{detallesFiltrados.length}; ingredientes {margenesConReceta.lineasIngredientes}/{detallesFiltrados.length}. Subtotal solo de líneas con ingredientes calculables: {moneda(margenesConReceta.gananciaIngredientes)}; no es la ganancia de todas las ventas. Las boxes incluyen componentes e insumos directos; si falta una receta o precio, el total queda por confirmar. El IVA configurado es un supuesto de precio, no impuesto liquidado.</p>
+<p className="mt-3 text-xs text-slate-600">Cobertura: costo completo {margenesConReceta.lineasCompletas}/{detallesFiltrados.length}; ingredientes o compra de reventa {margenesConReceta.lineasIngredientes}/{detallesFiltrados.length}. Las boxes incluyen componentes e insumos directos; la reventa usa el costo guardado de compra, no ingredientes inventados. Si falta una receta o precio, el total queda por confirmar. El IVA configurado es un supuesto de precio, no impuesto liquidado.</p>
     <section className="mt-6 rounded-3xl border border-orange-200 bg-white p-5 shadow-sm" aria-label="Inversión en beneficios para clientes">
       <h2 className="text-lg font-black text-slate-950">Cortesías, descuentos y envío gratis</h2>
       <p className="mt-1 text-sm text-slate-600">Resumen de los pedidos no cancelados que cumplen los filtros de fecha, canal, estado y entrega.</p>
