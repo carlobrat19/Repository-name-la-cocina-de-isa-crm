@@ -14,14 +14,14 @@ type Componente = { combo_id: string; producto_id: string; cantidad: number | st
 type Insumo = { combo_id: string; ingrediente_id: string; cantidad: number | string };
 type Ingrediente = { id: string; costo_referencia: number | string | null };
 type Perfil = { tipo: string; base: number; merma: number; otros: number; preparacion: number; completo: number; ivaPct: number; comisionPct: number; mermaPct: number; preparacionPct: number };
-type Totales = { venta: number; costoHistorico: number; unidades: number; unidadesCubiertas: number; base: number; merma: number; otros: number; preparacion: number; completo: number; iva: number; comision: number; gananciaBase: number; gananciaCompleta: number; ventaCubierta: number; lineasSinPerfil: number; lineasConFoto: number; lineasEstimadas: number };
+type Totales = { venta: number; costoHistorico: number; unidades: number; unidadesCubiertas: number; base: number; merma: number; otros: number; preparacion: number; completo: number; iva: number; comision: number; gananciaBase: number; gananciaCompleta: number; gananciaConFoto: number; gananciaEstimada: number; ventaCubierta: number; lineasSinPerfil: number; lineasConFoto: number; lineasEstimadas: number };
 type Fila = Totales & { clave: string; nombre: string; tipo: string; mermaPct: number | null; preparacionPct: number | null; ivaPct: number | null };
 
 const numero = (valor: number | string | null | undefined) => {
   const convertido = Number(valor ?? 0);
   return Number.isFinite(convertido) ? convertido : 0;
 };
-const vacio = (): Totales => ({ venta: 0, costoHistorico: 0, unidades: 0, unidadesCubiertas: 0, base: 0, merma: 0, otros: 0, preparacion: 0, completo: 0, iva: 0, comision: 0, gananciaBase: 0, gananciaCompleta: 0, ventaCubierta: 0, lineasSinPerfil: 0, lineasConFoto: 0, lineasEstimadas: 0 });
+const vacio = (): Totales => ({ venta: 0, costoHistorico: 0, unidades: 0, unidadesCubiertas: 0, base: 0, merma: 0, otros: 0, preparacion: 0, completo: 0, iva: 0, comision: 0, gananciaBase: 0, gananciaCompleta: 0, gananciaConFoto: 0, gananciaEstimada: 0, ventaCubierta: 0, lineasSinPerfil: 0, lineasConFoto: 0, lineasEstimadas: 0 });
 // Totales se mezcla con metadatos (mes, nombre, tipo y porcentajes). Solo sumar importes y conteos.
 const clavesTotales = Object.keys(vacio()) as (keyof Totales)[];
 const sumar = (total: Totales, fila: Totales) => { for (const clave of clavesTotales) total[clave] += fila[clave]; return total; };
@@ -133,6 +133,8 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
         fila.comision = foto ? cantidad * numero(foto.comision_estimada) : (venta - fila.iva) * perfil.comisionPct;
         fila.gananciaBase = venta - fila.iva - fila.comision - fila.base;
         fila.gananciaCompleta = venta - fila.iva - fila.comision - fila.completo;
+        if (foto) fila.gananciaConFoto = fila.gananciaCompleta;
+        else fila.gananciaEstimada = fila.gananciaCompleta;
       } else fila.lineasSinPerfil = 1;
       const actual = porProducto.get(clave) || { clave, nombre, tipo: perfil?.tipo || "Sin desglose actual", mermaPct: perfil?.mermaPct ?? null, preparacionPct: perfil?.preparacionPct ?? null, ivaPct: perfil?.ivaPct ?? null, ...vacio() };
       // Una foto antigua puede no traer porcentajes; nunca mostrar NaN% como si fuera un dato.
@@ -163,7 +165,15 @@ export default function RentabilidadReportes({ pedidos, detalles }: { pedidos: P
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
     {cargando && <p role="status" className="rounded-xl bg-blue-50 p-4 text-sm text-blue-800">Cargando recetas y costos actuales…</p>}
     {!cargando && !error && <>
-      <p className="rounded-xl bg-blue-50 p-4 text-sm text-blue-900">Desglose capturado al vender: <strong>{total.lineasConFoto} líneas</strong>. Estimado con receta actual por falta de foto histórica: <strong>{total.lineasEstimadas} líneas</strong>. Sin desglose disponible: <strong>{total.lineasSinPerfil} líneas</strong>. El precio y costo total guardado de cada venta siguen siendo históricos.</p>
+      <div className="rounded-xl bg-blue-50 p-4 text-sm text-blue-900">
+        <p><strong>{total.lineasConFoto} líneas</strong> tienen desglose capturado al vender; <strong>{total.lineasEstimadas} líneas</strong> son ventas anteriores reconstruidas con la receta y precios actuales; <strong>{total.lineasSinPerfil} líneas</strong> no tienen desglose disponible.</p>
+        {total.lineasEstimadas > 0 && <p className="mt-2 font-semibold">La ganancia combinada de abajo mezcla fotos de venta con estimaciones actuales. No es una utilidad histórica exacta ni dinero disponible para retirar.</p>}
+        <p className="mt-2">El precio y el costo total guardados en cada línea sí son históricos; el desglose antiguo de ingredientes, merma, preparación e IVA no se puede recuperar con certeza.</p>
+      </div>
+      <section className="grid gap-3 sm:grid-cols-2" aria-label="Origen de la ganancia calculada">
+        <article className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900"><p className="text-xs font-bold uppercase">Ganancia con foto de costos</p><p className="mt-2 text-xl font-black">{moneda(total.gananciaConFoto)}</p><p className="text-sm">{total.lineasConFoto} líneas capturadas al vender; aún usa el IVA configurado, no impuesto liquidado.</p></article>
+        <article className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900"><p className="text-xs font-bold uppercase">Ganancia reconstruida</p><p className="mt-2 text-xl font-black">{total.lineasSinPerfil ? "Parcial" : moneda(total.gananciaEstimada)}</p><p className="text-sm">{total.lineasEstimadas} líneas sin foto; cálculo con costos de receta actuales, no costo histórico comprobado.</p></article>
+      </section>
       {total.lineasSinPerfil > 0 && <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">{total.lineasSinPerfil} línea(s) vendidas no tienen receta, composición o costo de reventa suficiente para desglosarse. Las cifras estimadas de ingredientes, merma, IVA y ganancia solo incluyen las ventas con perfil; el total histórico de ventas y costos sí incluye todas.</p>}
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Resumen de costos y ganancias">{[["Precio total vendido", total.venta], ["Costo histórico guardado", total.costoHistorico], ["Base directa estimada", total.base], ["Merma estimada", total.merma], ["Costo con merma y directos", total.base + total.merma + total.otros], ["Preparación / indirectos", total.preparacion], ["Costo completo estimado", total.completo], ["IVA incluido estimado", total.iva], ["Comisión estimada", total.comision], ["Ganancia sobre base directa", total.gananciaBase], ["Ganancia sobre costo completo", total.gananciaCompleta], ["Margen sobre costo completo", margen]].map(([etiqueta, valor]) => <article key={String(etiqueta)} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-xs font-bold uppercase text-slate-500">{etiqueta}</p><p className="mt-2 text-xl font-black text-slate-950">{etiqueta === "Margen sobre costo completo" ? `${Number(valor).toFixed(1)}%` : moneda(Number(valor))}</p></article>)}</section>
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
