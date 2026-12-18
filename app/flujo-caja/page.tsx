@@ -6,7 +6,6 @@ import { ArrowDownRight, ArrowUpRight, CreditCard, Pencil, WalletCards } from "l
 import { moneda } from "@/lib/crm";
 import { supabase } from "@/lib/supabase";
 import { cargarTodasLasPaginas } from "@/lib/cargar-paginas";
-import CierreDiciembre from "./cierre-diciembre";
 import { exportarExcel } from "@/lib/exportar-excel";
 import { exportarFlujoCompleto } from "@/lib/exportar-flujo-completo";
 
@@ -135,7 +134,6 @@ export default function FlujoCajaPage() {
 <div className="flex flex-wrap gap-2"><button type="button" disabled={descargandoCompleto || cargando} onClick={() => void descargarTodo()} className="rounded-xl bg-orange-500 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{descargandoCompleto ? "Preparando Excel…" : "Descargar todo en Excel"}</button><button disabled={cargando} onClick={() => void cargar()} className="rounded-xl bg-slate-950 px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{cargando ? "Actualizando…" : "Actualizar"}</button></div>
 </header>
     {(error || aviso) && <p className={`mb-5 rounded-xl p-4 text-sm font-semibold ${error ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>{error || aviso}</p>}
-    <CierreDiciembre movimientos={movimientos} cargandoMovimientos={cargando} errorMovimientos={Boolean(error)} />
     <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
 <div className="grid gap-3 xl:grid-cols-[150px_170px_170px_170px_180px_1fr_auto]">
 <select value={periodo} onChange={(event) => { setPeriodo(event.target.value); if (event.target.value !== "Personalizado") { setDesde(""); setHasta(""); } }} className="rounded-xl border border-slate-200 px-3 py-3 text-sm">
