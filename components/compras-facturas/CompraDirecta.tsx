@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { moneda } from "@/lib/crm";
 import { supabase } from "@/lib/supabase";
 import CrearInsumoFactura from "@/components/compras-facturas/CrearInsumoFactura";
+import CompraLote from "@/components/compras-facturas/CompraLote";
 
 type Proveedor = { id: string; nombre: string; nit: string | null };
 type Ingrediente = { id: string; nombre: string; unidad_base: "g" | "ml" | "unidad" };
@@ -92,8 +93,9 @@ export default function CompraDirecta({ usuarioId, proveedores, ingredientes, cu
   }
 
   return <div className="space-y-5">
+    <CompraLote proveedores={proveedores} ingredientes={ingredientes} cuentas={cuentas} alGuardar={async () => { await alGuardar(); await cargarHistorial(); }}/>
     <section className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
-      <h2 className="text-xl font-black">Registrar compra directa</h2>
+      <h2 className="text-xl font-black">Registrar un solo ingrediente</h2>
       <p className="mt-1 text-sm text-slate-600">Para compras de ingredientes sin factura cargada. Suma existencias y registra un gasto; si ya ingresaste la factura y su pago, usa la pestaña Facturas para vincularla y evita duplicarla.</p>
       {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
       {aviso && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{aviso}</p>}
