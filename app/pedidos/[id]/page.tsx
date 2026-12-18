@@ -92,6 +92,17 @@ type Pago = {
   referencia?: string | null;
   fecha?: string | null;
 };
+type MovimientoPago = {
+  id: string;
+  tipo: string;
+  monto: number | string;
+  fecha: string | null;
+  cuenta: string | null;
+  cuenta_id: string | null;
+  metodo_pago: string | null;
+  origen: string | null;
+  origen_id: string | null;
+};
 type Factura = {
   id: string;
   estado?: string | null;
@@ -148,6 +159,11 @@ export default function DetallePedidoPage() {
     null,
   );
   const [pagos, setPagos] = useState<Pago[]>([]);
+  const [movimientosPago, setMovimientosPago] = useState<MovimientoPago[]>([]);
+  const [errorMovimientosPago, setErrorMovimientosPago] = useState(false);
+  const [devolviendoPagoId, setDevolviendoPagoId] = useState<string | null>(null);
+  const [fechaDevolucion, setFechaDevolucion] = useState("");
+  const [referenciaDevolucion, setReferenciaDevolucion] = useState("");
   const [factura, setFactura] = useState<Factura | null>(null);
   const [responsableNombre, setResponsableNombre] = useState<string | null>(null);
   const [editando, setEditando] = useState(false);
@@ -175,6 +191,7 @@ export default function DetallePedidoPage() {
     const [
       detallesRespuesta,
       pagosRespuesta,
+      movimientosRespuesta,
       facturaRespuesta,
       clienteRespuesta,
       responsableRespuesta,
@@ -189,6 +206,10 @@ export default function DetallePedidoPage() {
         .select("id, monto, metodo, referencia, fecha")
         .eq("pedido_id", id)
         .order("fecha", { ascending: false }),
+      supabase
+        .from("movimientos_caja")
+        .select("id,tipo,monto,fecha,cuenta,cuenta_id,metodo_pago,origen,origen_id")
+        .eq("pedido_id", id),
       supabase
         .from("facturas")
         .select("*")
@@ -215,6 +236,8 @@ export default function DetallePedidoPage() {
     setPedido(pedidoActual);
     setDetalles((detallesRespuesta.data ?? []) as Detalle[]);
     setPagos((pagosRespuesta.data ?? []) as Pago[]);
+    setMovimientosPago((movimientosRespuesta.data ?? []) as MovimientoPago[]);
+    setErrorMovimientosPago(Boolean(movimientosRespuesta.error));
     setFactura((facturaRespuesta.data ?? null) as Factura | null);
     setClienteFiscal((clienteRespuesta.data ?? null) as ClienteFiscal | null);
     setResponsableNombre(responsableRespuesta.data ? (responsableRespuesta.data.nombre || responsableRespuesta.data.email) : null);
@@ -455,6 +478,14 @@ export default function DetallePedidoPage() {
 
   async function reactivarPedido() {
     if (!pedido || pedido.estado !== "Cancelado") return;
+    if (errorMovimientosPago) {
+      alert("No se pudo verificar la caja. Intenta actualizar antes de reactivar este pedido.");
+      return;
+    }
+    if (movimientosPago.some((movimiento) => movimiento.origen === "devolucion_pago")) {
+      alert("Este pedido tiene dinero devuelto. Para reactivarlo, primero concilia los cobros con Caja; el pago original no vuelve a estar disponible.");
+      return;
+    }
     if (!window.confirm("¿Reactivar este pedido como Pendiente con fecha de entrega de hoy? Los pagos registrados se conservarán. Después podrás avanzar a Producción y las demás etapas.")) return;
     setActualizandoEstado(true);
     const { data, error } = await supabase.rpc("reactivar_pedido_cancelado", { p_pedido_id: pedido.id });
@@ -480,6 +511,45 @@ export default function DetallePedidoPage() {
     if (error) { alert(`No se pudo registrar el pago: ${error.message}`); return; }
     setCobroPendiente(null);
     await cargarPedido();
+  }
+
+  async function registrarDevolucion(pago: Pago) {
+    if (!pedido || pedido.estado !== "Cancelado" || devolviendoPagoId || errorMovimientosPago) return;
+    if (factura?.estado === "Emitida") {
+      alert("Este pedido tiene una factura emitida. Revisa primero el ajuste documental correspondiente antes de registrar la devolución.");
+      return;
+    }
+    const hoyGuatemala = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Guatemala", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const origen = movimientosPago.find((movimiento) => movimiento.origen === "pago" && movimiento.origen_id === pago.id && movimiento.tipo === "Ingreso");
+    if (!origen || !origen.cuenta) {
+      alert("No se encontró el cobro original en caja. Concílialo antes de registrar la devolución.");
+      return;
+    }
+    if (movimientosPago.some((movimiento) => movimiento.origen === "devolucion_pago" && movimiento.origen_id === pago.id)) return;
+    if (!fechaDevolucion || fechaDevolucion < (pago.fecha || "") || fechaDevolucion > hoyGuatemala || !referenciaDevolucion.trim()) {
+      alert("Indica la fecha real de devolución (entre la fecha del pago y hoy) y una referencia o motivo.");
+      return;
+    }
+    if (!window.confirm(`¿Confirmas que ya devolviste ${dinero(pago.monto)} al cliente? Esto registrará una salida de caja; no enviará dinero automáticamente.`)) return;
+    setDevolviendoPagoId(pago.id);
+    try {
+      const { data: sesion } = await supabase.auth.getSession();
+      if (!sesion.session?.access_token) throw new Error("Tu sesión expiró. Ingresa nuevamente.");
+      const respuesta = await fetch("/api/caja/devolver-pago", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${sesion.session.access_token}` },
+        body: JSON.stringify({ pagoId: pago.id, fecha: fechaDevolucion, referencia: referenciaDevolucion.trim() }),
+      });
+      const resultado = await respuesta.json() as { error?: string; duplicated?: boolean };
+      if (!respuesta.ok) throw new Error(resultado.error || "No se pudo registrar la devolución");
+      setReferenciaDevolucion("");
+      await cargarPedido();
+      if (resultado.duplicated) alert("Este pago ya tenía una devolución registrada; no se duplicó.");
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "No se pudo registrar la devolución");
+    } finally {
+      setDevolviendoPagoId(null);
+    }
   }
 
   async function emitirFEL() {
@@ -1002,10 +1072,21 @@ export default function DetallePedidoPage() {
               <div className="p-5">
                 <div className="mb-4 flex items-center justify-between rounded-xl bg-rose-50 px-3 py-3">
                   <span className="text-xs font-bold text-rose-700">
-                    Saldo pendiente
+                    {pedido.estado === "Cancelado" ? "Abonos históricos (antes de devoluciones)" : "Saldo pendiente"}
                   </span>
-                  <b className="text-lg text-rose-700">{dinero(saldo)}</b>
+                  <b className="text-lg text-rose-700">{dinero(pedido.estado === "Cancelado" ? abonadoRegistrado : saldo)}</b>
                 </div>
+                {pedido.estado === "Cancelado" && pagos.length > 0 && (
+                  <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                    <b>Devoluciones de pagos</b>
+                    <p className="mt-1">Registra esto solo después de devolver el dinero. El pago original permanece en el historial y cada pago admite una sola devolución completa. Se usa la misma cuenta del cobro original.</p>
+                    {errorMovimientosPago && <p className="mt-2 font-bold text-rose-700">No se pudo verificar la caja; las devoluciones están bloqueadas.</p>}
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      <label>Fecha real de devolución<input type="date" value={fechaDevolucion} onChange={(event) => setFechaDevolucion(event.target.value)} className="mt-1 w-full rounded-lg border border-amber-200 bg-white p-2" /></label>
+                      <label>Referencia o motivo<input value={referenciaDevolucion} onChange={(event) => setReferenciaDevolucion(event.target.value)} maxLength={180} placeholder="Ej. transferencia confirmada" className="mt-1 w-full rounded-lg border border-amber-200 bg-white p-2" /></label>
+                    </div>
+                  </div>
+                )}
                 {pagos.length === 0 ? (
                   <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-500">
                     Aún no hay pagos registrados.
@@ -1029,6 +1110,13 @@ export default function DetallePedidoPage() {
                           {pago.metodo || "Sin método"}
                           {pago.referencia ? ` · ${pago.referencia}` : ""}
                         </p>
+                        {pedido.estado === "Cancelado" && (() => {
+                          const devolucion = movimientosPago.find((movimiento) => movimiento.origen === "devolucion_pago" && movimiento.origen_id === pago.id);
+                          const cobroEnCaja = movimientosPago.some((movimiento) => movimiento.origen === "pago" && movimiento.origen_id === pago.id);
+                          return devolucion
+                            ? <p className="mt-2 text-xs font-bold text-emerald-700">Devuelto {fecha(devolucion.fecha)} · {dinero(devolucion.monto)}</p>
+                            : <button type="button" onClick={() => void registrarDevolucion(pago)} disabled={!cobroEnCaja || errorMovimientosPago || Boolean(devolviendoPagoId)} className="mt-2 rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">{devolviendoPagoId === pago.id ? "Registrando…" : cobroEnCaja ? "Registrar devolución" : "Cobro sin conciliar"}</button>;
+                        })()}
                       </div>
                     ))}
                   </div>
