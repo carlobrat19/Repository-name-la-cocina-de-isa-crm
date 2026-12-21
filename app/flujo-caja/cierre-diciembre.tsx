@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { cargarTodasLasPaginas } from "@/lib/cargar-paginas";
 import { calcularCierreCajaPedidos, type MovimientoCierre, type PedidoCierre } from "@/lib/cierre-caja-pedidos";
 import { calcularCostosCierre, perfilesActuales, type LineaCierre, type ProductoCosto, type RecetaCosto, type ComponenteCosto, type InsumoCosto, type IngredienteCosto } from "@/lib/cierre-caja-costos";
+import PresupuestoCajaMensual from "@/app/reportes/presupuesto-caja-mensual";
 
 const dinero = (valor: number) => `Q ${valor.toLocaleString("es-GT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const nombreMes = (mes: string) => new Intl.DateTimeFormat("es-GT", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${mes}-01T12:00:00Z`));
@@ -90,10 +91,7 @@ export default function CierreDiciembre({ movimientos, cargandoMovimientos, erro
       <p className="mt-2 text-xs text-slate-600">Preparación no equivale a nómina pagada. Merma no equivale a compra ni gasto real. La ganancia estimada no autoriza retiros.</p>
     </details>
     <div className="mt-5 grid gap-5 lg:grid-cols-2">
-      <div><h3 className="font-black">Presupuesto frente a gastos registrados</h3><p className="mt-1 text-xs text-slate-500">Todavía no hay presupuesto aprobado ni conciliación bancaria por movimiento. Los gastos siguientes son salidas registradas, no necesariamente el costo consumido en este mes. El presupuesto mensual se confirmará aquí, separado del flujo real.</p>
-        <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[400px] text-sm"><thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Concepto</th><th className="py-2 text-right">Presupuesto</th><th className="py-2 text-right">Registrado</th></tr></thead><tbody>
-          {["Ingredientes", "Empaque", "Entrega", "Comisiones", "Gastos fijos", "Impuestos pagados", "Pago por trabajo", "Retiro de utilidades", "Devoluciones", "Otros sin clasificar"].map((grupo) => <tr key={grupo} className="border-b border-slate-100"><td className="py-2">{grupo}</td><td className="py-2 text-right text-amber-800">Por confirmar</td><td className="py-2 text-right font-bold">{textoMonto(resumen.porGrupo.get(grupo) || 0)}</td></tr>)}
-        </tbody></table></div><p className="mt-2 text-xs text-slate-500">Q0 significa que no hay un movimiento clasificado; no confirma que el costo real sea cero. “Impuestos pagados” no es lo mismo que la reserva fiscal.</p></div>
+      <PresupuestoCajaMensual mes={mes} reales={resumen.porGrupo} datosConfiables={!cargando && !errorDatos} />
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
         <h3 className="font-black">Reservas y retiros</h3>
         <div className="mt-3 space-y-2"><p>Merma estimada en pedidos tomados: <b>{cargando ? "Cargando…" : errorDatos || errorCostos || costos.sinDesglose ? "Por confirmar" : dinero(costos.merma)}</b></p><p>Preparación estimada, no nómina pagada: <b>{cargando ? "Cargando…" : errorDatos || errorCostos || costos.sinDesglose ? "Por confirmar" : dinero(costos.preparacion)}</b></p><p>IVA incluido supuesto en esos precios, no impuesto liquidado: <b>{cargando ? "Cargando…" : errorDatos || errorCostos || costos.sinDesglose ? "Por confirmar" : dinero(costos.iva)}</b></p><p>Reserva fiscal real: <b>Por confirmar</b></p><p>Reposición para próxima tanda: <b>Por confirmar</b></p><p>Colchón operativo: <b>Por confirmar</b></p><p>Margen y ganancia estimada: <b>no son efectivo disponible</b></p><p>Pago a socios por trabajo aún posible: <b>Por confirmar</b></p><p>Utilidad repartible: <b>Por confirmar</b></p></div>
