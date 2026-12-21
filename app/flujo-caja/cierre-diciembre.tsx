@@ -49,23 +49,27 @@ export default function CierreDiciembre({ movimientos, cargandoMovimientos, erro
     {errorMovimientos && <p className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">No se pudieron verificar los movimientos de caja; cierre incompleto.</p>}
     <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {[
-        ["Pedidos anotados", errorDatos ? "Por confirmar" : cargando ? "Cargando…" : `${resumen.cantidad} · ${dinero(resumen.ventas)}`],
+        ["Pedidos anotados · no son cobros", errorDatos || resumen.pedidosSinTotal ? "Por confirmar" : cargando ? "Cargando…" : `${resumen.cantidad} · ${dinero(resumen.ventas)}`],
         ["Cobros confirmados en caja", textoMonto(resumen.cobrado)],
-        ["Pendiente de pedidos del mes", textoMonto(resumen.pendiente)],
+        ["Pendiente de pedidos del mes", resumen.pedidosSinTotal ? "Por confirmar" : textoMonto(resumen.pendiente)],
         ["Devoluciones registradas", textoMonto(resumen.devuelto)],
-        ["Gastos registrados (incluye devoluciones)", textoMonto(resumen.gastos)],
+        ["Cobros menos devoluciones del mes", textoMonto(resumen.cobrado - resumen.devuelto)],
+        ["Gastos registrados · sin devoluciones", textoMonto(resumen.gastosSinDevoluciones)],
+        ["Movimiento neto registrado", textoMonto(resumen.ingresosTotales - resumen.gastos)],
         ["Anticipos no retirables", textoMonto(resumen.anticipos)],
       ].map(([titulo, valor]) => <article key={titulo} className="rounded-2xl bg-slate-50 p-4"><p className="text-xs font-bold uppercase text-slate-600">{titulo}</p><p className="mt-2 text-xl font-black text-slate-950">{valor}</p></article>)}
     </div>
     <div className="mt-5 grid gap-5 lg:grid-cols-2">
-      <div><h3 className="font-black">Gastos conciliados por categoría</h3><div className="mt-2 divide-y divide-slate-100 text-sm">
-        {["Ingredientes", "Empaque", "Entrega", "Comisiones", "Gastos fijos", "Pago por trabajo", "Retiro de utilidades", "Devoluciones", "Otros sin clasificar"].map((grupo) => <div key={grupo} className="flex justify-between py-2"><span>{grupo}</span><strong>{textoMonto(resumen.porGrupo.get(grupo) || 0)}</strong></div>)}
-      </div><p className="mt-2 text-xs text-slate-500">Q0 significa que no hay un movimiento clasificado en esa categoría; no confirma que el costo real sea cero.</p></div>
+      <div><h3 className="font-black">Presupuesto frente a gastos registrados</h3><p className="mt-1 text-xs text-slate-500">Todavía no hay presupuesto aprobado ni conciliación bancaria por movimiento. Los gastos siguientes son salidas registradas, no necesariamente el costo consumido en diciembre.</p>
+        <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[400px] text-sm"><thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">Concepto</th><th className="py-2 text-right">Presupuesto</th><th className="py-2 text-right">Registrado</th></tr></thead><tbody>
+          {["Ingredientes", "Empaque", "Entrega", "Comisiones", "Gastos fijos", "Impuestos pagados", "Pago por trabajo", "Retiro de utilidades", "Devoluciones", "Otros sin clasificar"].map((grupo) => <tr key={grupo} className="border-b border-slate-100"><td className="py-2">{grupo}</td><td className="py-2 text-right text-amber-800">Por confirmar</td><td className="py-2 text-right font-bold">{textoMonto(resumen.porGrupo.get(grupo) || 0)}</td></tr>)}
+        </tbody></table></div><p className="mt-2 text-xs text-slate-500">Q0 significa que no hay un movimiento clasificado; no confirma que el costo real sea cero. “Impuestos pagados” no es lo mismo que la reserva fiscal.</p></div>
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
         <h3 className="font-black">Reservas y retiros</h3>
-        <div className="mt-3 space-y-2"><p>Presupuesto frente a real: <b>Por confirmar</b></p><p>Merma y costo de preparación presupuestados: <b>Por confirmar</b></p><p>Reserva fiscal interna (IVA supuesto, no impuesto liquidado): <b>Por confirmar</b></p><p>Compra para próxima tanda y colchón: <b>Por confirmar</b></p><p>Margen y ganancia estimada: <b>ver Rentabilidad; no son efectivo disponible</b></p><p>Pago a socios por trabajo: <b>Por confirmar</b></p><p>Utilidad repartible: <b>Por confirmar</b></p></div>
-        <p className="mt-3 text-xs">No se autorizan retiros con anticipos de pedidos sin cumplir ni con costos pendientes. Ingresos sin vínculo a pago de pedido: {textoMonto(resumen.ingresosSinVinculo)}; requieren conciliación.</p>
+        <div className="mt-3 space-y-2"><p>Merma y costo de preparación presupuestados: <b>Por confirmar</b></p><p>Reserva fiscal interna (IVA supuesto, no impuesto liquidado): <b>Por confirmar</b></p><p>Reposición para próxima tanda: <b>Por confirmar</b></p><p>Colchón operativo: <b>Por confirmar</b></p><p>Margen y ganancia estimada: <b>ver Rentabilidad; no son efectivo disponible</b></p><p>Pago a socios por trabajo aún posible: <b>Por confirmar</b></p><p>Utilidad repartible: <b>Por confirmar</b></p></div>
+        <p className="mt-3 text-xs">El movimiento neto no es saldo disponible: puede incluir aportes, pagos con tarjeta y anticipos de pedidos sin cumplir. Ingresos sin vínculo a pago de pedido: {textoMonto(resumen.ingresosSinVinculo)}; requieren conciliación.</p>
       </div>
     </div>
+    {resumen.pedidosSinTotal > 0 && !cargando && !errorDatos && <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Hay {resumen.pedidosSinTotal} pedido(s) de diciembre sin total válido. Ventas y pendiente quedan por confirmar.</p>}
   </section>;
 }

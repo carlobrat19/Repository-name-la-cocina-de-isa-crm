@@ -51,3 +51,24 @@ test("devolución ligada a un pago no duplica gasto y deja historial bruto", () 
   assert.equal(diciembre.porGrupo.get("Devoluciones"), 50);
   assert.equal(diciembre.anticipos, 0);
 });
+
+test("el cierre separa impuestos pagados, devoluciones y movimiento neto", () => {
+  const movimientos = [
+    movimiento("pago", "Ingreso", 100, "2026-12-10", "pago", "a10", "p10"),
+    movimiento("impuesto", "Gasto", 12, "2026-12-11", "manual", null, null, "Impuestos"),
+    movimiento("reembolso", "Gasto", 20, "2026-12-12", "devolucion_pago", "a10", "p10", "Devolución de pedido"),
+    movimiento("compra", "Gasto", 30, "2026-12-13", "compra_ingrediente", "c10", null, "Materia prima"),
+  ];
+  const cierre = calcularCierreCajaPedidos(movimientos, [pedido("p10", 100, "2026-12-10", "2026-12-20", "Cancelado")], "2026-12-01", "2026-12-31");
+  assert.equal(cierre.cobrado, 100);
+  assert.equal(cierre.devuelto, 20);
+  assert.equal(cierre.gastosSinDevoluciones, 42);
+  assert.equal(cierre.ingresosTotales - cierre.gastos, 38);
+  assert.equal(cierre.porGrupo.get("Impuestos pagados"), 12);
+  assert.equal(cierre.porGrupo.get("Ingredientes"), 30);
+});
+
+test("pedido sin total queda identificado y no se interpreta como venta en cero", () => {
+  const cierre = calcularCierreCajaPedidos([], [pedido("p11", null, "2026-12-11", "2026-12-20", "Pendiente")], "2026-12-01", "2026-12-31");
+  assert.equal(cierre.pedidosSinTotal, 1);
+});

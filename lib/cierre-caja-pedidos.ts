@@ -29,6 +29,7 @@ function grupoGasto(categoria: string | null) {
   if (/entrega|envío|envio|mensajer/.test(nombre)) return "Entrega";
   if (/comisi/.test(nombre)) return "Comisiones";
   if (/devoluci|reembolso/.test(nombre)) return "Devoluciones";
+  if (/impuesto|\biva\b|\bisr\b|\bisql\b/.test(nombre)) return "Impuestos pagados";
   if (/nómina|nomina|salario|sueldo|trabajo/.test(nombre)) return "Pago por trabajo";
   if (/retiro|utilidad/.test(nombre)) return "Retiro de utilidades";
   if (/alquiler|local|luz|agua|internet|fijo|servicio/.test(nombre)) return "Gastos fijos";
@@ -45,6 +46,7 @@ export function calcularCierreCajaPedidos(movimientos: MovimientoCierre[], pedid
   const cobros = filas.filter((item) => item.tipo === "Ingreso" && item.origen === "pago");
   const devoluciones = filas.filter((item) => item.tipo === "Gasto" && item.origen === "devolucion_pago");
   const gastos = filas.filter((item) => item.tipo === "Gasto");
+  const ingresos = filas.filter((item) => item.tipo === "Ingreso");
   const ventas = pedidos.filter((pedido) => dentro(pedido.fecha_pedido || pedido.fecha_creacion) && !/cancelado|anulado/i.test(pedido.estado || ""));
   const pedidosPorId = new Map(pedidos.map((pedido) => [pedido.id, pedido]));
   const porGrupo = new Map<string, number>();
@@ -73,10 +75,13 @@ export function calcularCierreCajaPedidos(movimientos: MovimientoCierre[], pedid
   return {
     ventas: ventas.reduce((suma, item) => suma + numero(item.total), 0),
     cantidad: ventas.length,
+    pedidosSinTotal: ventas.filter((item) => item.total === null || !Number.isFinite(Number(item.total))).length,
     pendiente: ventas.reduce((suma, item) => suma + Math.max(0, numero(item.total) - (cobradoPorPedido.get(item.id) || 0)), 0),
     cobrado: cobros.reduce((suma, item) => suma + numero(item.monto), 0),
     devuelto: devoluciones.reduce((suma, item) => suma + numero(item.monto), 0),
     gastos: gastos.reduce((suma, item) => suma + numero(item.monto), 0),
+    ingresosTotales: ingresos.reduce((suma, item) => suma + numero(item.monto), 0),
+    gastosSinDevoluciones: gastos.filter((item) => item.origen !== "devolucion_pago").reduce((suma, item) => suma + numero(item.monto), 0),
     anticipos,
     porGrupo,
     ingresosSinVinculo: filas.filter((item) => item.tipo === "Ingreso" && item.origen !== "pago").reduce((suma, item) => suma + numero(item.monto), 0),
